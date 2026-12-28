@@ -88,6 +88,15 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
 
 ## 5. Contrat d'entrée vers XNU (jalon J2)
 
+Deux pièces sont désormais spécifiées et testées, sans matériel :
+
+* `tools/handoff/boot_args.py` — la structure `boot_args` **ARM64** exacte
+  (`pexpert/pexpert/arm64/boot.h`), 1152 octets, `CommandLine` à l'offset 108.
+* `tools/handoff/macho.py` — lecture d'un Mach-O ARM64, des images *fat* et des
+  *filesets* (kernelcache) avec la liste des kexts embarqués.
+
+Ce sont les formats d'entrée ; ils ne constituent pas un démarrage.
+
 À fournir, d'après l'analyse de Pectin (`kernel/image.py`, `kernel/pack.py`) :
 
 | Élément | Remarque |

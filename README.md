@@ -44,6 +44,7 @@ accéléré sur macOS ARM64. Ce qui reste utile et réversible : **mesurer la pl
 
 | Chemin | Rôle | Statut |
 |---|---|---|
+| `tools/handoff/macho.py` | lecture Mach-O ARM64 / fat / fileset (kernelcache), lecture seule | `DEVELOPMENT` |
 | `tools/handoff/boot_args.py` | encodeur `boot_args` **ARM64** conforme à `pexpert/arm64/boot.h` (testé) | `DEVELOPMENT` |
 | `tools/device-tree/fdt.py`, `dts_scan.py`, `extract_dtb.py` | parseur DTB, résumé JSON, extraction depuis une image | `DEVELOPMENT` |
 | `tools/hardware-info/collect.sh` | inventaire ChromeOS lecture seule, identifiants masqués | `DEVELOPMENT` |

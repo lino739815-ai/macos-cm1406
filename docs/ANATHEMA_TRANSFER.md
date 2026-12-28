@@ -102,7 +102,8 @@ Inspiré de la modularité d'Anathema, transposé à Tarkin, **du vérifiable ve
 | S0 | mesurer la plateforme (EL2, GIC, mémoire, DTB) | `DEVELOPMENT` (jamais exécuté) |
 | S1 | décrire la mémoire + le DT pour un futur noyau | `RESEARCH` |
 | S2 | produire `boot_args` ARM64 conforme | **`DEVELOPMENT` — testé** |
-| S3 | charger un Mach-O **ARM64** (kernelcache) en mémoire | `NOT STARTED` |
+| S3a | **lire** un Mach-O/fat/fileset **ARM64** (kernelcache, kexts) | **`DEVELOPMENT` — testé** (`tools/handoff/macho.py`) |
+| S3b | placer les segments en mémoire, résoudre le point d'entrée | `NOT STARTED` |
 | S4 | shim EL1 + AIC-sur-GICv3 | `RESEARCH` — non résolu |
 | S5 | pilotes (eMMC, MT7925, EC, eDP) | `NOT STARTED` |
 | S6 | GPU | `NOT POSSIBLE` à ce jour |
