@@ -41,7 +41,7 @@ jobs:
               tail -60 build.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error title=cm1406 build failed::$(tail -c 2500 build.log | tr '\n' ' ')"
+            echo "::error title=cm1406 build failed::$(tail -c 9000 build.log | tr '\n' ' ')"
             exit "$rc"
           fi
           xz -T0 -6 cm1406-shell.img
