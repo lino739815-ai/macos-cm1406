@@ -350,29 +350,86 @@ def _dump_probe(recovery_bin: Path, parts) -> None:
                     return [n for n, _i, _t in fs.listdir(path)]
                 except Exception as exc:  # noqa: BLE001
                     return [f"ECHEC {exc}"]
-            log(f"diag /bin ({len(_names('/bin'))}): {_names('/bin')[:40]}")
-            for probe_path in ("/lib", "/bin/sh", "/usr/bin/sh", "/bin/dash",
-                               "/usr/bin/dash", "/bin/bash", "/usr/bin/busybox"):
+            lib = _names("/lib")
+            log(f"diag /lib ({len(lib)}): {lib[:30]}")
+            mods = _names("/lib/modules")
+            log(f"diag /lib/modules: {mods[:8]}")
+            if mods and not mods[0].startswith("ECHEC"):
+                sub = _names(f"/lib/modules/{mods[0]}")
+                log(f"diag /lib/modules/{mods[0]} ({len(sub)}): {sub[:12]}")
+            for probe_path in ("/lib/firmware", "/usr/lib/firmware"):
+                log(f"diag {probe_path}: {len(_names(probe_path))} entrees")
+            allbin = set(_names("/bin")) | set(_names("/usr/bin")) \
+                | set(_names("/sbin")) | set(_names("/usr/sbin"))
+            wanted = ["mkdir", "cat", "ls", "cp", "find", "uname", "tee",
+                      "df", "head", "tail", "dd", "gzip", "hostname", "env",
+                      "tr", "kill", "ps", "true", "false", "test", "[",
+                      "insmod", "modprobe", "rmmod", "lsmod", "depmod",
+                      "kmod", "poweroff", "reboot", "halt", "sync"]
+            log(f"diag presents: {[w for w in wanted if w in allbin]}")
+            binall = _names("/bin")
+            log(f"diag /bin A: {binall[:58]}")
+            log(f"diag /bin B: {binall[58:]}")
+            for probe_bin in ("/bin/dash", "/bin/mount", "/bin/cat"):
                 try:
-                    mode, size = fs.stat(probe_path)
-                    extra = ""
-                    if (mode & extfs.S_IFMT) == extfs.S_IFLNK:
-                        extra = f" -> {fs.readlink(probe_path)!r}"
-                    log(f"diag stat {probe_path}: mode=0o{mode:o} taille={size}{extra}")
+                    head = fs.read_bytes_follow(probe_bin)[:262144]
+                    interp, needed = _elf_interp_and_needed(head)
+                    log(f"diag ELF {probe_bin}: interp={interp!r} needed={needed}")
                 except Exception as exc:  # noqa: BLE001
-                    log(f"diag stat {probe_path}: ABSENT ({exc})")
-            libnames = _names("/usr/lib")
-            log(f"diag /usr/lib ({len(libnames)}): {libnames[:20]}")
-            log(f"diag /usr/lib module-hits: {[n for n in libnames if 'module' in n]}")
-            usrbin = set(_names("/usr/bin"))
-            wanted = ["sh", "dash", "bash", "ash", "sash", "busybox", "mount",
-                      "umount", "ls", "cat", "echo", "kmod", "depmod",
-                      "modprobe", "insmod", "lsmod", "mkdir", "cp", "mv",
-                      "dmesg", "poweroff", "reboot", "sleep", "grep", "sed"]
-            log(f"diag /usr/bin presents: {[w for w in wanted if w in usrbin]}")
-            binset = set(_names("/bin"))
-            log(f"diag /bin presents: {[w for w in wanted if w in binset]}")
+                    log(f"diag ELF {probe_bin}: ECHEC {exc}")
 
+
+
+def _elf_interp_and_needed(data: bytes):
+    """(interp, [DT_NEEDED...]) for an ELF64-LE binary; ([], []) fallback
+    fields: interp is None when static/no PT_INTERP."""
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        return None, []
+    phoff = struct.unpack_from("<Q", data, 32)[0]
+    phentsize, phnum = struct.unpack_from("<HH", data, 54)
+    loads = []
+    interp = None
+    dyn = None
+    for i in range(phnum):
+        off = phoff + i * phentsize
+        if off + 56 > len(data):
+            break
+        p_type, _flags, p_offset, p_vaddr, _paddr, p_filesz = struct.unpack_from(
+            "<IIQQQQ", data, off)
+        if p_type == 1:
+            loads.append((p_vaddr, p_offset, p_filesz))
+        elif p_type == 3:
+            interp = data[p_offset:p_offset + p_filesz].split(b"\0")[0].decode(
+                "utf-8", "surrogateescape")
+        elif p_type == 2:
+            dyn = (p_offset, p_filesz)
+
+    def va2off(va):
+        for vaddr, poff, fsz in loads:
+            if vaddr <= va < vaddr + fsz:
+                return poff + (va - vaddr)
+        return None
+
+    needed = []
+    if dyn:
+        strtab_va = None
+        entries = []
+        doff, dsz = dyn
+        for j in range(dsz // 16):
+            tag, val = struct.unpack_from("<qQ", data, doff + j * 16)
+            if tag == 0:
+                break
+            entries.append((tag, val))
+            if tag == 3:
+                strtab_va = val
+        soff = va2off(strtab_va) if strtab_va is not None else None
+        if soff is not None:
+            for tag, val in entries:
+                if tag == 1:
+                    end = data.find(b"\0", soff + val)
+                    needed.append(data[soff + val:end].decode(
+                        "utf-8", "surrogateescape"))
+    return interp, needed
 
 
 def _read_busybox(fs: extfs.ExtFSReader) -> bytes:
