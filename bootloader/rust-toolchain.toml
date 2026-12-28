@@ -1,0 +1,7 @@
+[toolchain]
+channel = "stable"
+profile = "default"
+# MT8189 is ARM64 -> primary target is aarch64-unknown-uefi.
+# The x86_64 target is kept so the loader can also be built/tested in
+# x86_64 QEMU (OVMF) during development.
+targets = ["aarch64-unknown-uefi", "x86_64-unknown-uefi"]

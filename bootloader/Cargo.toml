@@ -1,0 +1,21 @@
+[package]
+name = "cm1406-xboot"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "UEFI loader for macOS (arm64) on the Acer Chromebook CM1406 (MediaTek MT8189)"
+
+[dependencies]
+# `uefi` crate (rust-osdev/uefi-rs). Features:
+#   - alloc / global_allocator : heap (Vec, Box) backed by the UEFI boot-services allocator
+#   - logger                   : console logging via the `log` crate
+#   - panic_handler            : default panic handler for a UEFI image
+uefi = { version = "0.42.0", features = ["alloc", "global_allocator", "logger", "panic_handler"] }
+log = "0.4"
+
+[profile.release]
+# Keep the UEFI image small.
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
