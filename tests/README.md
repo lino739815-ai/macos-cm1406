@@ -1,0 +1,35 @@
+# tests/ — vérifications automatiques
+
+**Statut : `DEVELOPMENT`** (les tests passent ; aucune exécution sur matériel).
+
+Aucune dépendance : **Python 3.11 et la bibliothèque standard** (`unittest`) suffisent.
+
+```sh
+scripts/check.sh                       # tout
+python3 -m unittest discover -s tests -p 'test_*.py' -v
+```
+
+## Ce qui est testé, et pourquoi
+
+| Fichier | Objet | Ce que cela empêche |
+|---|---|---|
+| `test_fdt.py` | parseur FDT (`tools/device-tree/fdt.py`) et scanneur | un parseur qui « a l'air » de marcher : les DTB de test sont construits octet par octet |
+| `test_matrix.py` | `hardware/compatibility.json` + matrice générée | une matrice qui ment (statut `WORKING` sans preuve), un document désynchronisé |
+| `test_docs.py` | présence et contenu des livrables | un dépôt qui n'a que des dossiers vides, ou une doc qui prétend un démarrage |
+| `test_scripts_safety.py` | tous les `*.sh` + sources de stage0 | un script capable de flasher, formater, ou affaiblir le boot vérifié |
+| `fdtbuilder.py` | (aide) construction de DTB en mémoire | dépendance à `dtc` ou à un binaire commité |
+
+## Les tests d'honnêteté
+
+`test_docs.py::HonestyTests` échoue si un document affirme un démarrage réussi sur le
+CM1406, ou si `AGENTS.md` perd ses interdictions. C'est volontaire : c'est le mode de
+défaillance le plus probable d'un projet comme celui-ci.
+
+## Ce que ces tests ne prouvent pas
+
+* qu'un payload démarre ;
+* qu'un pilote fonctionne ;
+* que la matrice est **vraie** : elle est seulement **cohérente** (chaque ligne a une
+  source et une prochaine étape).
+
+Une seule chose pourra passer un composant en `WORKING` : un journal reproductible.

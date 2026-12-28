@@ -1,0 +1,31 @@
+# Build outputs
+build/
+out/
+*.o
+*.elf
+*.bin
+*.img
+*.dtb
+*.dts.tmp
+
+# Never commit Apple or vendor binaries / firmware
+*.trustcache
+*.kernelcache
+*.im4p
+*.dmg
+*.ipsw
+*.pkg
+firmware/
+inputs/
+apple/
+blobs/
+
+# Harvested device data (may contain serial numbers, MAC addresses)
+harvest/
+*.report.txt
+*.pstore.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/
