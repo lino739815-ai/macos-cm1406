@@ -315,8 +315,36 @@ def extract_rootfs(recovery_bin: Path, staging: Path) -> dict:
             except Exception as exc:  # noqa: BLE001 - try next ROOT slot
                 errors.append(f"p{part['index']}: {exc}")
                 continue
+    _dump_probe(recovery_bin, parts)
     raise SystemExit("erreur: aucun rootfs recovery exploitable "
                      f"({'; '.join(errors) or 'aucune partition rootfs'})")
+
+
+def _dump_probe(recovery_bin: Path, parts) -> None:
+    """Failure-path diagnostics: identify the actual fs format of the
+    ROOT-A / MINIOS-A partitions (magic bytes + ext-magic scan)."""
+    targets = [p for p in parts if p["type_guid"] == gpt.TYPE_CHROMEOS_ROOTFS][:1]
+    targets += [p for p in parts if p["name"].startswith("MINIOS")][:1]
+    for part in targets:
+        base = part["first_lba"] * gpt.SECTOR
+        with open(recovery_bin, "rb") as f:
+            f.seek(base)
+            head = f.read(8192)
+            log(f"diag p{part['index']} {part['name']} head[0:64]={head[:64].hex()}")
+            log(f"diag p{part['index']}: @0={head[:4]!r} "
+                f"erofs@1024={head[1024:1028].hex()} ext@1072={head[1072:1074].hex()} "
+                f"fat@82={head[82:90]!r} xz@0={head[:6].hex()}")
+            f.seek(base)
+            data = f.read(min(256 * 1024 * 1024, part["sectors"] * gpt.SECTOR))
+            hits = []
+            start = 0
+            while len(hits) < 20:
+                off = data.find(b"\x53\xef", start)
+                if off < 0:
+                    break
+                hits.append(off)
+                start = off + 1
+            log(f"diag p{part['index']}: EF53 hits in first 256MiB: {hits}")
 
 
 def _read_busybox(fs: extfs.ExtFSReader) -> bytes:
