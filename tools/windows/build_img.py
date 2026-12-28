@@ -345,35 +345,42 @@ def _dump_probe(recovery_bin: Path, parts) -> None:
             log(f"diag p{part['index']}: fs bs={fs.block_size} "
                 f"blocs={fs.blocks_count} inodes={fs.inodes_count} "
                 f"ipg={fs.inodes_per_group} desc={fs.desc_size}")
-            for probe_path in ("/", "/usr", "/usr/bin", "/usr/lib/modules"):
+            for probe_path in ("/", "/usr/bin", "/usr/lib/modules"):
                 try:
-                    names = [n for n, _i, _t in fs.listdir(probe_path)][:24]
-                    log(f"diag listdir {probe_path}: {names}")
+                    names = [n for n, _i, _t in fs.listdir(probe_path)]
+                    log(f"diag {probe_path}: {len(names)} entrees {names[:10]}")
                 except Exception as exc:  # noqa: BLE001
-                    log(f"diag listdir {probe_path}: ECHEC {exc}")
-            root_ino = fs.read_inode(2)
-            log(f"diag racine: flags=0x{root_ino.flags:x} taille={root_ino.size} "
-                f"kind=0o{root_ino.kind:o}")
-            for bi, blk in enumerate(fs._data_blocks(root_ino)[:6]):
-                ino0, rec0 = struct.unpack_from("<IH", blk, 0)
-                parsed = fs._parse_dir_block(blk, 0)
-                log(f"diag bloc{bi}: ino0={ino0} rec0={rec0} "
-                    f"entrees={len(parsed)} tete={blk[:16].hex()}")
-            for probe_path in ("/bin/busybox", "/usr/bin/busybox"):
+                    log(f"diag {probe_path}: ECHEC {exc}")
+            try:
+                bmode, _bsize = fs.stat("/bin")
+                log(f"diag /bin: mode=0o{bmode:o}")
+                if (bmode & extfs.S_IFMT) == extfs.S_IFLNK:
+                    log(f"diag /bin -> {fs.readlink('/bin')!r}")
+            except Exception as exc:  # noqa: BLE001
+                log(f"diag /bin: ECHEC {exc}")
+            for probe_dir in ("/bin", "/usr/bin", "/sbin", "/usr/sbin"):
                 try:
-                    mode, size = fs.stat(probe_path)
-                    log(f"diag stat {probe_path}: mode=0o{mode:o} taille={size}")
+                    hits = [n for n, _i, _t in fs.listdir(probe_dir)
+                            if "busybox" in n]
+                    log(f"diag busybox dans {probe_dir}: {hits}")
                 except Exception as exc:  # noqa: BLE001
-                    log(f"diag stat {probe_path}: ECHEC {exc}")
+                    log(f"diag busybox dans {probe_dir}: ECHEC {exc}")
 
 
 def _read_busybox(fs: extfs.ExtFSReader) -> bytes:
-    mode, _size = fs.stat("/bin/busybox")
-    if (mode & extfs.S_IFMT) == extfs.S_IFLNK:
-        target = fs.readlink("/bin/busybox")
-        path = target if target.startswith("/") else "/bin/" + target
-        return fs.read_bytes(path)
-    return fs.read_bytes("/bin/busybox")
+    errors = []
+    for cand in ("/bin/busybox", "/usr/bin/busybox",
+                 "/bin/busybox-static", "/usr/bin/busybox-static",
+                 "/sbin/busybox", "/usr/sbin/busybox"):
+        try:
+            data = fs.read_bytes_follow(cand)
+            if data:
+                return data
+            errors.append(f"{cand}: vide")
+        except Exception as exc:  # noqa: BLE001 - next candidate path
+            errors.append(f"{cand}: {exc}")
+    raise extfs.ExtFSError(
+        "busybox introuvable (" + "; ".join(errors) + ")")
 
 
 def _pick_kver(fs: extfs.ExtFSReader) -> str:
