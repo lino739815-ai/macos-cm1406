@@ -1,0 +1,464 @@
+#!/bin/bash
+# build-usb-on-device.sh — build a bootable installer USB for the CM1406
+# using the STOCK ChromeOS kernel, re-signed with the developer keys.
+#
+# Why this method: depthcharge rejected our hand-made stage0 FIT on real
+# hardware ("no valid image detected", first hardware test). The method that
+# is proven on this board — boot-nixos-on-cm1406's install.sh (MIT) — does
+# not ship a custom kernel at all: it extracts the running ChromeOS kernel
+# blob from the internal eMMC, re-signs it with the public devkeys
+# (`futility vbutil_kernel --repack ... --flags 0`), keeps the embedded
+# ChromeOS initramfs, and lets that initramfs mount our rootfs from
+# partition 2 of the stick (cmdline root=PARTUUID=%U/PARTNROFF=1).
+#
+# Adaptation for this project: the rootfs carries a text installer shell
+# (full menu screen, stub functions — see the embedded installer below)
+# instead of a desktop. Nothing is written to the internal eMMC: the
+# internal kernel partition and /lib/modules + /lib/firmware are only READ;
+# the only write is the external USB stick named on the command line.
+# Crossystem dev-boot flags are NEVER written by this script (repo safety
+# rule): it only verifies them read-only and prints the manual commands
+# (protocol step 0, docs/PROTOCOLE_TEST_USB.md).
+# The stock kernel binary never leaves the device and is never committed.
+#
+# Usage (on the CM1406, developer mode, VT2/root shell) — copy BOTH files
+# into the same folder (Downloads):
+#   build-usb-on-device.sh   mk_rootfs_image.py
+#   sudo bash build-usb-on-device.sh             # dry-run: print the plan only
+#   sudo bash build-usb-on-device.sh --execute /dev/sdX
+#
+# Status: DEVELOPMENT [EXPÉRIMENTAL]. The boot path (stock kernel + repack +
+# embedded initramfs + our rootfs) follows a method demonstrated on this
+# board by boot-nixos-on-cm1406; our rootfs/init/UI have not run on Tarkin
+# yet — in particular the text console (fbcon) after switch_root is
+# [THÉORIQUE] until tried. A boot log is kept on the stick at
+# /var/log/installer-boot.log (partition 2) for diagnosis.
+set -euo pipefail
+
+PROG="$(basename "$0")"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+HELPER="$SCRIPT_DIR/mk_rootfs_image.py"
+KERNEL_TYPE_GUID="fe3a2a5d-4f32-41a7-b725-accc3285a309"
+DEVKEYS_DIR="/usr/share/vboot/devkeys"
+MIN_USB_BYTES=$((8 * 1024 * 1024 * 1024))
+
+# Stock-style kernel command line (ChromeOS initramfs finds the rootfs on the
+# partition right after the kernel partition: PARTNROFF=1), plus our marker.
+CMDLINE='console= loglevel=7 init=/sbin/init root=PARTUUID=%U/PARTNROFF=1 rootwait rw noinitrd net.ifnames=0 lsm=capability,landlock,yama,bpf cpuidle.governor=teo irqchip.gicv3_pseudo_nmi=1 cm1406.installer=j1'
+
+EXECUTE=0
+USB_DEV=""
+for arg in "$@"; do
+  case "$arg" in
+    --execute) EXECUTE=1 ;;
+    -h|--help)
+      echo "Usage: sudo bash $PROG [--execute /dev/sdX]"
+      echo "  no --execute     dry-run: detect and print the plan, write nothing"
+      echo "  --execute DEV    build the installer USB on DEV (external USB only)"
+      exit 0 ;;
+    /dev/*) USB_DEV="$arg" ;;
+    *) echo "error: unknown argument: $arg (try --help)" >&2; exit 2 ;;
+  esac
+done
+
+die() { echo "error: $*" >&2; exit 1; }
+warn() { echo "   [!] $*" >&2; }
+info() { echo "$*"; }
+
+partition_path() { # disk, index -> partition device path
+  if [[ "$1" =~ [0-9]$ ]]; then printf '%sp%s\n' "$1" "$2"; else printf '%s%s\n' "$1" "$2"; fi
+}
+
+# ---------------------------------------------------------------- detection
+INFO_LINES=()
+MISSING_TOOLS=()
+for t in futility cgpt blockdev dd md5sum python3; do
+  command -v "$t" >/dev/null 2>&1 || MISSING_TOOLS+=("$t")
+done
+
+RUNNING_DISK=""; RUNNING_ROOT=""; ROOT_NUM=""; KERN_PART=""; KVER="$(uname -r 2>/dev/null || echo unknown)"
+if command -v rootdev >/dev/null 2>&1; then
+  RUNNING_DISK="$(rootdev -s -d 2>/dev/null || true)"
+  RUNNING_ROOT="$(rootdev -s 2>/dev/null || true)"
+  ROOT_NUM="${RUNNING_ROOT##*[!0-9]}"
+  if [[ "$ROOT_NUM" =~ ^[0-9]+$ ]] && (( ROOT_NUM >= 3 )); then
+    KERN_PART="$(partition_path "$RUNNING_DISK" $((ROOT_NUM - 1)))"
+  fi
+else
+  warn "rootdev not found: cannot detect the running ChromeOS layout (expected on a Chromebook)."
+fi
+[[ -d "/lib/modules/$KVER" ]] || warn "/lib/modules/$KVER not found (expected on the CM1406 ChromeOS rootfs)."
+[[ -f "$DEVKEYS_DIR/kernel.keyblock" && -f "$DEVKEYS_DIR/kernel_data_key.vbprivk" ]] \
+  || warn "ChromeOS devkeys missing under $DEVKEYS_DIR (expected on the CM1406)."
+[[ -d /lib/firmware ]] || warn "/lib/firmware not found (expected on the CM1406)."
+
+BUSYBOX=""
+for p in /bin/busybox /usr/bin/busybox /sbin/busybox /usr/sbin/busybox; do
+  [[ -x "$p" ]] && { BUSYBOX="$p"; break; }
+done
+[[ -n "$BUSYBOX" ]] || warn "busybox not found in /bin, /usr/bin, /sbin, /usr/sbin (needed for the installer rootfs)."
+
+tarkin_usb_boot_flags() {
+  local n
+  for n in dev_boot_external dev_boot_usb; do
+    crossystem "$n" >/dev/null 2>&1 && printf '%s\n' "$n"
+  done
+  return 0
+}
+USB_FLAG=""
+SIGNED_ONLY=""
+if command -v crossystem >/dev/null 2>&1; then
+  USB_FLAG="$(tarkin_usb_boot_flags | head -n 1)"
+  SIGNED_ONLY="$(crossystem dev_boot_signed_only 2>/dev/null || true)"
+else
+  warn "crossystem not found (expected on the CM1406)."
+fi
+
+# ------------------------------------------------------------------- safety
+check_usb_device() {
+  local dev="$1" base size sysfs
+  [[ -n "$dev" ]] || die "no USB device given (--execute /dev/sdX required)."
+  [[ -b "$dev" ]] || die "$dev is not a block device."
+  case "$dev" in
+    *mmcblk0*) die "$dev looks like the internal eMMC — refused." ;;
+  esac
+  [[ "$dev" != "$RUNNING_DISK" ]] || die "$dev is the disk ChromeOS runs from — refused."
+  base="$(basename "$dev")"
+  sysfs="$(readlink -f "/sys/class/block/$base" 2>/dev/null || true)"
+  [[ "$sysfs" == *"/usb"* ]] || die "$dev does not look like a USB disk (/sys/class/block/$base = ${sysfs:-unknown}) — refused."
+  size="$(blockdev --getsize64 "$dev" 2>/dev/null || echo 0)"
+  (( size >= MIN_USB_BYTES )) || die "$dev is ${size} bytes; a >= 8 GiB stick is required (firmware/modules copy). Replug a bigger stick."
+  info "USB device : $dev (${size} bytes) — will be ERASED."
+}
+
+print_flag_instructions() {
+  echo "Set them yourself in this shell, then re-run (protocol step 0):" >&2
+  printf '  sudo crossystem %s=%s\n' "dev_boot_usb" "1" >&2
+  printf '  sudo crossystem %s=%s\n' "dev_boot_signed_only" "0" >&2
+  echo "  (use dev_boot_external instead of dev_boot_usb if that is your build's name)" >&2
+}
+
+# READ-ONLY: verifies the flags set manually by the user; never writes them.
+check_usb_boot_flags() {
+  local flags=() v signed
+  mapfile -t flags < <(tarkin_usb_boot_flags)
+  if (( ${#flags[@]} == 0 )); then
+    echo "crossystem knows neither dev_boot_external nor dev_boot_usb." >&2
+    print_flag_instructions
+    exit 1
+  fi
+  v="$(crossystem "${flags[0]}" 2>/dev/null || true)"
+  signed="$(crossystem dev_boot_signed_only 2>/dev/null || true)"
+  if [[ "$v" != 1 || "$signed" != 0 ]]; then
+    echo "USB boot flags not set (${flags[0]}=$v, signed_only=$signed)." >&2
+    print_flag_instructions
+    exit 1
+  fi
+  info "USB boot flags OK: ${flags[0]}=1, signed_only off (verified readback)."
+}
+
+# --------------------------------------------------------------------- plan
+echo "== CM1406 installer USB builder (.img built on-device from the stock kernel) =="
+echo "   mode            : $([[ $EXECUTE -eq 1 ]] && echo EXECUTE || echo 'DRY-RUN (nothing will be written)')"
+echo "   running root    : ${RUNNING_ROOT:-unknown} on ${RUNNING_DISK:-unknown}"
+echo "   active kernel   : ${KERN_PART:-unknown} (read-only source of the stock blob)"
+echo "   kernel release  : $KVER"
+echo "   devkeys         : $DEVKEYS_DIR/kernel.keyblock + kernel_data_key.vbprivk"
+echo "   busybox         : ${BUSYBOX:-not found}"
+echo "   usb boot flag   : ${USB_FLAG:-none detected} (signed_only lu : ${SIGNED_ONLY:-inconnu})"
+echo "   kernel cmdline  : $CMDLINE"
+echo "   signing         : futility vbutil_kernel --repack --flags 0 (devkeys)"
+if (( ${#MISSING_TOOLS[@]} > 0 )); then
+  echo "   missing tools   : ${MISSING_TOOLS[*]} (present on the CM1406; required to EXECUTE)"
+fi
+
+if (( EXECUTE == 0 )); then
+  cat <<'PLAN'
+== Dry-run plan (nothing written) ==
+  1. crossystem flags verified READ-ONLY (set them manually first: protocol step 0)
+  2. dd the stock kernel blob (active KERN partition -> /var/tmp) and repack:
+       futility vbutil_kernel --repack kernel.bin --oldblob stock.bin \
+         --keyblock <devkeys>/kernel.keyblock --signprivate <devkeys>/kernel_data_key.vbprivk \
+         --config cmdline --flags 0
+     then --verify and a <= 64 MiB size check
+  3. partition the USB stick (ERASED): cgpt create; cgpt boot -p;
+       p1 kernel  8192..139263   (64 MiB, KERN-A, -S 1 -T 1 -P 15)
+       p2 data    139264..end    (INSTALLER, ext4)
+  4. rootfs on p2: /sbin/init + text installer UI (embedded below), busybox,
+     ChromeOS modules (/lib/modules/$KVER) and firmware copied from the running system
+  5. dd the signed kernel to p1; read back, md5 + futility --verify; cgpt -S 1 -T 1 -P 15
+To write the stick:  sudo bash build-usb-on-device.sh --execute /dev/sdX
+PLAN
+  exit 0
+fi
+
+# ------------------------------------------------------------------ execute
+[[ -n "$USB_DEV" ]] || die "--execute requires the USB device path, e.g. --execute /dev/sdX."
+(( EUID == 0 )) || die "EXECUTE needs root: re-run with sudo."
+check_usb_device "$USB_DEV"
+printf 'Type the device path (%s) to ERASE it and continue: ' "$USB_DEV"
+read -r CONFIRM_DEV || true
+[[ "$CONFIRM_DEV" == "$USB_DEV" ]] || die "confirmation mismatch — nothing was written."
+(( ${#MISSING_TOOLS[@]} == 0 )) || die "missing tools: ${MISSING_TOOLS[*]}"
+[[ -b "$KERN_PART" ]] || die "active ChromeOS kernel partition not found: ${KERN_PART:-?}"
+[[ -f "$DEVKEYS_DIR/kernel.keyblock" && -f "$DEVKEYS_DIR/kernel_data_key.vbprivk" ]] \
+  || die "ChromeOS developer signing keys are missing ($DEVKEYS_DIR)."
+[[ -d "/lib/modules/$KVER" ]] || die "ChromeOS kernel modules not found in /lib/modules/$KVER."
+[[ -n "$BUSYBOX" ]] || die "busybox not found (searched /bin, /usr/bin, /sbin, /usr/sbin)."
+
+[[ -f "$HELPER" ]] || die "mk_rootfs_image.py not found next to $0 (copy both files together)."
+check_usb_boot_flags
+
+WORK="$(mktemp -d /var/tmp/cm1406-installer.XXXXXX)"
+ROOTFS="$WORK/rootfs"
+mkdir -p "$ROOTFS"
+echo "Work directory: $WORK"
+
+echo "== Reading the stock kernel blob from $KERN_PART (read-only)..."
+dd if="$KERN_PART" of="$WORK/stock.bin" bs=1M status=none
+printf '%s\n' "$CMDLINE" > "$WORK/cmdline"
+
+echo "== Re-signing the stock kernel with the developer keys (flags 0)..."
+futility vbutil_kernel --repack "$WORK/kernel.bin" --oldblob "$WORK/stock.bin" \
+  --keyblock "$DEVKEYS_DIR/kernel.keyblock" \
+  --signprivate "$DEVKEYS_DIR/kernel_data_key.vbprivk" \
+  --config "$WORK/cmdline" --flags 0
+futility vbutil_kernel --verify "$WORK/kernel.bin"
+(( $(stat -c %s "$WORK/kernel.bin") <= 64 * 1024 * 1024 )) \
+  || die "signed kernel exceeds the 64 MiB kernel partition."
+
+echo "== Partitioning $USB_DEV (ChromeOS GPT: p1 kernel, p2 rootfs) — ERASES the stick..."
+cgpt create "$USB_DEV"
+cgpt boot -p "$USB_DEV"
+cgpt add -i 1 -t kernel -b 8192 -s 131072 -l KERN-A -S 1 -T 1 -P 15 "$USB_DEV"
+TOTAL_SECTORS="$(blockdev --getsz "$USB_DEV")"
+P2_SIZE=$((TOTAL_SECTORS - 139264 - 2048))
+(( P2_SIZE > 0 )) || die "USB device too small to partition."
+cgpt add -i 2 -t data -b 139264 -s "$P2_SIZE" -l INSTALLER "$USB_DEV"
+cgpt show "$USB_DEV"
+PART1="$(partition_path "$USB_DEV" 1)"
+PART2="$(partition_path "$USB_DEV" 2)"
+for _ in $(seq 1 15); do
+  [[ -b "$PART1" && -b "$PART2" ]] && break
+  sleep 1
+done
+[[ -b "$PART1" && -b "$PART2" ]] || die "partition devices did not appear ($PART1/$PART2). Replug the stick (without opening Files) and run again."
+
+P2_BYTES=$((P2_SIZE * 512))
+
+echo "== Assembling the installer rootfs..."
+mkdir -p "$ROOTFS/sbin" "$ROOTFS/bin" "$ROOTFS/usr/local/bin" "$ROOTFS/etc" \
+         "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/dev" "$ROOTFS/run" "$ROOTFS/tmp" \
+         "$ROOTFS/var/log" "$ROOTFS/lib/modules" "$ROOTFS/lib/firmware"
+
+cat > "$ROOTFS/usr/local/bin/installer.sh" <<'CM1406_INSTALLER_UI_EOF'
+#!/bin/sh
+# CM1406 Installer Shell (J1) -- text UI on the stock-kernel console.
+# Full installer-looking screen; every entry is a stub except item 5
+# (reboot), which is the only way out besides power-off. Nothing is
+# written to any disk by this script. POSIX sh, ASCII only (stock
+# console font safety).
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
+
+size=$(stty size 2>/dev/null || echo "")
+case "$size" in
+  *\ *) COLS=${size%% *}; LINES=${size##* } ;;
+  *) COLS=80; LINES=24 ;;
+esac
+case "$COLS" in ''|*[!0-9]*) COLS=80 ;; esac
+case "$LINES" in ''|*[!0-9]*) LINES=24 ;; esac
+[ "$COLS" -lt 40 ] && COLS=40
+[ "$COLS" -gt 200 ] && COLS=200
+[ "$LINES" -lt 20 ] && LINES=20
+INNER=$((COLS - 2))
+ESC=$(printf '\033')
+
+border() {
+  b="+"
+  i=0
+  while [ "$i" -lt "$INNER" ]; do b="${b}-"; i=$((i + 1)); done
+  printf '%s+\n' "$b"
+}
+
+# line TEXT [rev] : one bordered, padded/truncated line
+line() {
+  txt=$1
+  while [ "${#txt}" -gt "$INNER" ]; do txt=${txt%?}; done
+  if [ "${2:-}" = "rev" ]; then
+    printf '%s|%-*s|%s\n' "$ESC[7m" "$INNER" "$txt" "$ESC[0m"
+  else
+    printf '|%-*s|\n' "$INNER" "$txt"
+  fi
+}
+
+clear_screen() { printf '%s[2J%s[H' "$ESC" "$ESC"; }
+
+show_menu() {
+  clear_screen
+  border
+  line " INSTALLER CM1406 - SHELL D INTERFACE (JALON J1)" rev
+  border
+  line ""
+  line " ETAPES DE L INSTALLATION"
+  line ""
+  line "   > 1. INSTALLER MACOS"
+  line "     2. UTILITAIRE DE DISQUE"
+  line "     3. TERMINAL"
+  line "     4. DIAGNOSTICS J1"
+  line "     5. REDEMARRER (SEULE ACTION ACTIVE)"
+  line ""
+  line " INSTALLATION DE MACOS : fonction non implementee (shell J1)."
+  line " AUCUNE ECRITURE SUR LE DISQUE INTERNE N A ETE EFFECTUEE."
+  line ""
+  border
+  line " Choix (1-5) puis ENTREE :"
+  border
+}
+
+show_stub() {
+  clear_screen
+  border
+  line " INSTALLER CM1406" rev
+  border
+  line ""
+  line " $1"
+  line ""
+  line " FONCTION NON IMPLEMENTEE DANS LE SHELL J1."
+  line " L interface est presente, pas les fonctions."
+  line ""
+  line " AUCUNE ECRITURE SUR LE DISQUE INTERNE."
+  line ""
+  border
+  line " ENTREE pour revenir au menu."
+  border
+  printf ' > '
+  read -r _dummy || true
+}
+
+while true; do
+  show_menu
+  printf ' Choix : '
+  if ! read -r choice; then
+    choice=5
+  fi
+  case "$choice" in
+    1) show_stub "1. INSTALLER MACOS" ;;
+    2) show_stub "2. UTILITAIRE DE DISQUE" ;;
+    3) show_stub "3. TERMINAL" ;;
+    4) show_stub "4. DIAGNOSTICS J1" ;;
+    5)
+      clear_screen
+      printf '\nRedemarrage (seule action active du shell J1)...\n'
+      exit 0
+      ;;
+    *)
+      printf '\nChoix invalide : %s\n' "$choice"
+      sleep 1
+      ;;
+  esac
+done
+CM1406_INSTALLER_UI_EOF
+
+cat > "$ROOTFS/sbin/init" <<'CM1406_INIT_EOF'
+#!/bin/sh
+# CM1406 installer rootfs init (pid 1): mounts, best-effort display/input
+# modules from the stock module tree, then runs the installer shell.
+# The session is logged to /var/log/installer-boot.log on the stick.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t proc proc /proc 2>/dev/null
+mount -t sysfs sysfs /sys 2>/dev/null
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev 2>/dev/null
+[ -e /dev/console ] || mknod /dev/console c 5 1 2>/dev/null
+[ -e /dev/null ] || mknod /dev/null c 1 3 2>/dev/null
+exec </dev/console >/dev/console 2>&1
+echo "CM1406 installer shell (J1) - kernel stock, rootfs USB"
+# Best effort: display + keyboard modules (often already loaded by the
+# embedded ChromeOS initramfs before switch_root).
+for m in mediatek-drm panel-edp panel-simple cros-ec-keyb cros_ec_keyb; do
+  modprobe "$m" 2>/dev/null || true
+done
+if [ ! -e /dev/fb0 ]; then
+  for ko in $(find /lib/modules -name 'mediatek-drm.ko' 2>/dev/null); do
+    insmod "$ko" 2>/dev/null || true
+  done
+fi
+while true; do
+  if command -v tee >/dev/null 2>&1; then
+    sh /usr/local/bin/installer.sh 2>&1 | tee -a /var/log/installer-boot.log
+  else
+    sh /usr/local/bin/installer.sh
+  fi
+  echo "Redemarrage dans 3 s..."
+  sleep 3
+  reboot -f 2>/dev/null
+  halt -f 2>/dev/null
+  sleep 5
+done
+CM1406_INIT_EOF
+chmod 755 "$ROOTFS/sbin/init" "$ROOTFS/usr/local/bin/installer.sh"
+
+echo "== Copying busybox..."
+install -m 755 "$BUSYBOX" "$ROOTFS/bin/busybox"
+for a in sh mount umount modprobe insmod rmmod lsmod gzip zcat sleep clear tee; do
+  ln -sf busybox "$ROOTFS/bin/$a" 2>/dev/null || true
+done
+# If busybox is dynamically linked, carry its loader/libraries along.
+if command -v ldd >/dev/null 2>&1; then
+  ldd "$BUSYBOX" 2>/dev/null | awk '/=> \//{print $3} /^\//{print $1}' | while read -r lib; do
+    [[ -f "$lib" ]] || continue
+    mkdir -p "$ROOTFS$(dirname "$lib")"
+    cp -a "$lib" "$ROOTFS$lib" 2>/dev/null || true
+  done || true
+fi
+
+echo "== Copying ChromeOS kernel modules ($KVER) and firmware..."
+cp -a "/lib/modules/$KVER" "$ROOTFS/lib/modules/"
+find "$ROOTFS/lib/modules/$KVER" -name '*.ko.gz' -type f -exec gzip -df {} + 2>/dev/null || true
+find "$ROOTFS/lib/modules/$KVER" -name '*.ko.xz' -type f -exec xz -df {} + 2>/dev/null || true
+if command -v depmod >/dev/null 2>&1; then
+  depmod -b "$ROOTFS" "$KVER" 2>/dev/null || warn "depmod failed; module autoloading may be incomplete (init tries insmod fallbacks)."
+else
+  echo "   [i] depmod not found: copied modules.dep is reused as-is."
+fi
+cp -a /lib/firmware/. "$ROOTFS/lib/firmware/"
+find "$ROOTFS/lib/firmware" -type f -name '*.xz' -exec xz -df {} + 2>/dev/null || true
+find "$ROOTFS/lib/firmware" -type f -name '*.zst' -exec zstd -dfq --rm {} + 2>/dev/null || true
+[ -e "$ROOTFS/dev/console" ] || mknod -m 600 "$ROOTFS/dev/console" c 5 1
+[ -e "$ROOTFS/dev/null" ] || mknod -m 666 "$ROOTFS/dev/null" c 1 3
+[ -e "$ROOTFS/dev/tty0" ] || mknod -m 666 "$ROOTFS/dev/tty0" c 4 0 2>/dev/null || true
+sync
+
+echo "== Building the partition-2 filesystem image (regular file)..."
+python3 "$HELPER" --from-dir "$ROOTFS" --out "$WORK/p2.img" \
+  --size-bytes "$P2_BYTES" --label INSTALLER --force
+echo "== Writing the rootfs image to $PART2..."
+dd if="$WORK/p2.img" of="$PART2" bs=4M conv=fsync status=progress
+sync
+
+echo "== Writing the signed kernel to $PART1..."
+dd if="$WORK/kernel.bin" of="$PART1" bs=1M conv=fsync status=progress
+sync
+KSIZE="$(stat -c %s "$WORK/kernel.bin")"
+dd if="$PART1" of="$WORK/readback.bin" bs=1M count=$(( (KSIZE + 1048575) / 1048576 )) status=none
+head -c "$KSIZE" "$WORK/readback.bin" > "$WORK/readback.trim"
+[[ "$(md5sum < "$WORK/readback.trim" | awk '{print $1}')" == "$(md5sum < "$WORK/kernel.bin" | awk '{print $1}')" ]] \
+  || die "the kernel read back from $PART1 differs from what was written. Try another USB port or stick."
+futility vbutil_kernel --verify "$WORK/readback.trim" >/dev/null || die "the kernel on $PART1 does not verify."
+cgpt add -i 1 -S 1 -T 1 -P 15 "$USB_DEV"
+cgpt show "$USB_DEV"
+sync
+
+cat <<DONE
+
+[+] Installer USB stick ready ($USB_DEV).
+    1. Power off, plug the stick in, power on. At "OS verification is OFF" press Ctrl+U.
+    2. The stock ChromeOS kernel boots (embedded initramfs), mounts this stick as
+       root, and the installer shell screen appears. Menu 1-4 are stubs
+       ("fonction non implementee"); menu 5 reboots. Power-off also leaves it.
+    3. Boot log of the session: partition 2 of the stick, /var/log/installer-boot.log
+       (readable from ChromeOS by mounting the INSTALLER partition).
+    4. Work files kept for inspection: $WORK (stock.bin read copy, kernel.bin, p2.img).
+    5. Afterwards, restore normal flags if desired (ChromeOS dev shell):
+         sudo crossystem dev_boot_usb=0 dev_boot_signed_only=1   (or dev_boot_external=0)
+DONE

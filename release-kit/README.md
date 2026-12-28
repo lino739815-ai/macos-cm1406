@@ -4,14 +4,21 @@ Fichiers de la release `v0.1.0-j1-boottest`, committés sur demande pour être
 téléchargeables depuis `main` (l'upload en assets de Release GitHub n'est pas
 possible depuis l'environnement de développement — voir plus bas).
 
+> ⚠️ **Ne pas utiliser les assets ci-dessous pour booter** : ce sont les images
+> FIT stage0, refusées par depthcharge au premier essai matériel
+> (« no valid image detected »). La méthode qui boote reprend le noyau
+> ChromeOS **stock** de la machine re-signé sur place :
+> `tools/installer/build-usb-on-device.sh` (voir `docs/PROTOCOLE_TEST_USB.md`
+> méthode A). Assets conservés pour référence/historique uniquement.
+
 | Fichier | Taille | SHA-256 |
 |---|---:|---|
 | `cm1406-j1-usb.img.xz` | ~50 Ko | voir `cm1406-j1-usb.img.sha256` |
 | `kernel.bin` | ~92 Ko | voir `kernel.bin.sha256` |
 | `stage0.itb` | ~20 Ko | voir `stage0.itb.sha256` |
 
-Le payload (stage0 + shell d'interface d'installation J1, fonctions absentes)
-affiche l'écran « INSTALLER CM1406 » sur le framebuffer simplefb décrit dans le
+L'ancien payload (stage0 + shell d'interface d'installation J1, fonctions absentes)
+affichait l'écran « INSTALLER CM1406 » sur le framebuffer simplefb décrit dans le
 FDT quand depthcharge en passe un ; sinon le même texte part dans le journal
 (clés `ui_*`). Ce n'est **pas** macOS.
 
