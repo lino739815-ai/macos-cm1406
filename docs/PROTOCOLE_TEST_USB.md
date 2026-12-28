@@ -90,14 +90,19 @@ depuis n'importe quel PC : double-clic sur `tools/windows/build.bat`
 (Python 3 requis, internet + ≈ 10 Go libres la première fois). Le script
 télécharge l'image officielle de restauration ChromeOS du CM1406 (board
 `TARKIN`, serveurs Google, md5 vérifié), re-signe son noyau stock en Python
-pur (équivalent `futility --repack --flags 0`), en extrait `busybox`,
+pur (équivalent `futility --repack --flags 0`), en extrait le shell
+(dash + outils quand busybox est absent des images récentes),
 modules et firmwares correspondants (lecteur ext4 pur Python), et produit
 **`cm1406-shell.img`** (p1 noyau vérifié dans l'image + p2 rootfs ext2 écrit
 en Python pur), à flasher ensuite (Etcher/Rufus/dd) puis Ctrl+U comme en
 Méthode A. Détails et dépannage : `tools/windows/README.md`. Statut :
 pipeline couvert par tests unitaires (repack croisé avec `sign_offdevice`,
 ext4/ext2, bout-en-bout synthétique) ; le `.img` produit `[EXPÉRIMENTAL]`
-tant qu'il n'a pas démarré sur un vrai CM1406.
+tant qu'il n'a pas démarré sur un vrai CM1406. Le même build tourne aussi en
+CI GitHub Actions (`.github/workflows/build-img.yml`) : l'asset
+`cm1406-shell.img.xz` (55 071 804 octets) est publié sur la Release
+`v0.1.0-j1-boottest` — pipeline complet vérifié côté hôte, boot matériel
+toujours à confirmer.
 
 ### Méthode B (expérimentale — essai matériel négatif) — FIT stage0 sec
 
