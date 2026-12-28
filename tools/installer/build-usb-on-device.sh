@@ -11,9 +11,10 @@
 # ChromeOS initramfs, and lets that initramfs mount our rootfs from
 # partition 2 of the stick (cmdline root=PARTUUID=%U/PARTNROFF=1).
 #
-# Adaptation for this project: the rootfs carries a text installer shell
-# (full menu screen, stub functions — see the embedded installer below)
-# instead of a desktop. Nothing is written to the internal eMMC: the
+# Adaptation for this project: the rootfs boots to an interactive shell
+# (busybox sh on the stock console); the installer menu screen is the
+# `installer` command there (stub functions). Nothing is written to the
+# internal eMMC: the
 # internal kernel partition and /lib/modules + /lib/firmware are only READ;
 # the only write is the external USB stick named on the command line.
 # Crossystem dev-boot flags are NEVER written by this script (repo safety
@@ -72,7 +73,7 @@ partition_path() { # disk, index -> partition device path
 # ---------------------------------------------------------------- detection
 INFO_LINES=()
 MISSING_TOOLS=()
-for t in futility cgpt blockdev dd md5sum python3; do
+for t in futility cgpt blockdev dd md5sum python3 df du; do
   command -v "$t" >/dev/null 2>&1 || MISSING_TOOLS+=("$t")
 done
 
@@ -97,6 +98,16 @@ for p in /bin/busybox /usr/bin/busybox /sbin/busybox /usr/sbin/busybox; do
   [[ -x "$p" ]] && { BUSYBOX="$p"; break; }
 done
 [[ -n "$BUSYBOX" ]] || warn "busybox not found in /bin, /usr/bin, /sbin, /usr/sbin (needed for the installer rootfs)."
+
+KMOD_SRC=""
+for c in kmod modprobe depmod insmod; do
+  p="$(command -v "$c" 2>/dev/null || true)"
+  if [ -n "$p" ]; then
+    KMOD_SRC="$(readlink -f "$p" 2>/dev/null || printf '%s' "$p")"
+    break
+  fi
+done
+[[ -n "$KMOD_SRC" ]] || warn "kmod not found on this system: module loading will use busybox fallbacks (less reliable)."
 
 tarkin_usb_boot_flags() {
   local n
@@ -165,6 +176,7 @@ echo "   active kernel   : ${KERN_PART:-unknown} (read-only source of the stock 
 echo "   kernel release  : $KVER"
 echo "   devkeys         : $DEVKEYS_DIR/kernel.keyblock + kernel_data_key.vbprivk"
 echo "   busybox         : ${BUSYBOX:-not found}"
+echo "   kmod            : ${KMOD_SRC:-not found}"
 echo "   usb boot flag   : ${USB_FLAG:-none detected} (signed_only lu : ${SIGNED_ONLY:-inconnu})"
 echo "   kernel cmdline  : $CMDLINE"
 echo "   signing         : futility vbutil_kernel --repack --flags 0 (devkeys)"
@@ -208,6 +220,16 @@ read -r CONFIRM_DEV || true
 
 [[ -f "$HELPER" ]] || die "mk_rootfs_image.py not found next to $0 (copy both files together)."
 check_usb_boot_flags
+
+# Free-space preflight: staging copy + image file coexist in /var/tmp.
+MOD_MB="$(du -sm "/lib/modules/$KVER" 2>/dev/null | awk '{print $1}')"
+FW_MB="$(du -sm /lib/firmware 2>/dev/null | awk '{print $1}')"
+NEED_MB=$(( (${MOD_MB:-0} + ${FW_MB:-0}) * 2 + 2048 ))
+AVAIL_MB="$(df -m /var/tmp 2>/dev/null | awk 'NR==2{print $4}')"
+if [ "${AVAIL_MB:-0}" -lt "$NEED_MB" ]; then
+  die "/var/tmp: ${AVAIL_MB:-?} MiB free, ~${NEED_MB} MiB needed (modules+firmware staging + image). Free space first."
+fi
+info "Free space OK: ${AVAIL_MB} MiB in /var/tmp (need ~${NEED_MB})."
 
 WORK="$(mktemp -d /var/tmp/cm1406-installer.XXXXXX)"
 ROOTFS="$WORK/rootfs"
@@ -362,64 +384,139 @@ CM1406_INSTALLER_UI_EOF
 
 cat > "$ROOTFS/sbin/init" <<'CM1406_INIT_EOF'
 #!/bin/sh
-# CM1406 installer rootfs init (pid 1): mounts, best-effort display/input
-# modules from the stock module tree, then runs the installer shell.
-# The session is logged to /var/log/installer-boot.log on the stick.
+# CM1406 minimal Linux init (pid 1): mounts, loads stock display/input
+# modules (best effort, logged), then interactive shells on the consoles.
+# Boot log: /var/log/installer-boot.log (partition 2 of the stick).
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+LOG=/var/log/installer-boot.log
+mkdir -p /proc /sys /dev /run /var/log 2>/dev/null
 mount -t proc proc /proc 2>/dev/null
 mount -t sysfs sysfs /sys 2>/dev/null
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev 2>/dev/null
 [ -e /dev/console ] || mknod /dev/console c 5 1 2>/dev/null
 [ -e /dev/null ] || mknod /dev/null c 1 3 2>/dev/null
-exec </dev/console >/dev/console 2>&1
-echo "CM1406 installer shell (J1) - kernel stock, rootfs USB"
-# Best effort: display + keyboard modules (often already loaded by the
-# embedded ChromeOS initramfs before switch_root).
+[ -e /dev/tty0 ] || mknod /dev/tty0 c 4 0 2>/dev/null
+[ -e /dev/tty1 ] || mknod /dev/tty1 c 4 1 2>/dev/null
+[ -e /dev/tty2 ] || mknod /dev/tty2 c 4 2 2>/dev/null
+
+logmsg() {
+  if command -v tee >/dev/null 2>&1; then
+    echo "[init] $*" | tee -a "$LOG"
+  else
+    echo "[init] $*" >>"$LOG" 2>/dev/null
+    echo "[init] $*"
+  fi
+}
+
+{
+  echo "=== cm1406 minimal linux boot ==="
+  echo "uname: $(uname -a 2>/dev/null)"
+  echo "cmdline: $(cat /proc/cmdline 2>/dev/null)"
+  echo "-- fb/dri devices --"
+  ls -l /dev/fb* /dev/dri 2>&1
+  echo "-- vtconsole bindings --"
+  for f in /sys/class/vtconsole/*/bind; do echo "$f=$(cat $f 2>/dev/null)"; done
+} >>"$LOG" 2>&1
+
+loadmod() {
+  logmsg "modprobe $1"
+  modprobe "$1" >>"$LOG" 2>&1 || logmsg "modprobe $1 FAILED (see $LOG)"
+}
 for m in mediatek-drm panel-edp panel-simple cros-ec-keyb cros_ec_keyb; do
-  modprobe "$m" 2>/dev/null || true
+  loadmod "$m"
 done
 if [ ! -e /dev/fb0 ]; then
-  for ko in $(find /lib/modules -name 'mediatek-drm.ko' 2>/dev/null); do
-    insmod "$ko" 2>/dev/null || true
+  for ko in $(find /lib/modules -name 'mediatek-drm.ko*' 2>/dev/null); do
+    logmsg "insmod $ko"
+    insmod "$ko" >>"$LOG" 2>&1 || true
   done
 fi
-while true; do
-  if command -v tee >/dev/null 2>&1; then
-    sh /usr/local/bin/installer.sh 2>&1 | tee -a /var/log/installer-boot.log
-  else
-    sh /usr/local/bin/installer.sh
-  fi
-  echo "Redemarrage dans 3 s..."
-  sleep 3
-  reboot -f 2>/dev/null
-  halt -f 2>/dev/null
-  sleep 5
-done
+ls -l /dev/fb* >>"$LOG" 2>&1
+
+cat > /etc/shrc <<'SHRC'
+PS1='cm1406:~# '
+alias installer='sh /usr/local/bin/installer.sh'
+alias ll='ls -l'
+SHRC
+
+banner() {
+  echo ""
+  echo "CM1406 - Linux minimal (noyau ChromeOS stock, J1)"
+  echo "Shell interactif : tapez vos commandes."
+  echo "  installer          ecran d installation J1 (menu, fonctions stub)"
+  echo "  lsblk / df -h      partitions et espace"
+  echo "  reboot / poweroff  quitter"
+  echo "Journal de boot : /var/log/installer-boot.log"
+  echo "Ctrl+Alt+F2 / F3 : shells supplementaires"
+  echo ""
+}
+
+spawn_shell() {
+  tty=$1
+  while true; do
+    ENV=/etc/shrc sh -i </dev/$tty >/dev/$tty 2>&1
+    echo "shell $tty termine, respawn..." >>"$LOG" 2>&1
+    sleep 1
+  done
+}
+
+banner
+( spawn_shell tty1 ) &
+( spawn_shell tty2 ) &
+spawn_shell console
 CM1406_INIT_EOF
 chmod 755 "$ROOTFS/sbin/init" "$ROOTFS/usr/local/bin/installer.sh"
 
 echo "== Copying busybox..."
 install -m 755 "$BUSYBOX" "$ROOTFS/bin/busybox"
-for a in sh mount umount modprobe insmod rmmod lsmod gzip zcat sleep clear tee; do
+for a in sh mount umount modprobe insmod rmmod lsmod depmod gzip zcat sleep clear tee \
+         find ls cat mkdir mknod stty dmesg grep sed awk head tail df lsblk blkid \
+         mountpoint poweroff reboot halt; do
   ln -sf busybox "$ROOTFS/bin/$a" 2>/dev/null || true
 done
-# If busybox is dynamically linked, carry its loader/libraries along.
-if command -v ldd >/dev/null 2>&1; then
-  ldd "$BUSYBOX" 2>/dev/null | awk '/=> \//{print $3} /^\//{print $1}' | while read -r lib; do
+# Real kmod multicall when the host provides it (ChromeOS does): proper
+# dependency resolution (modprobe/depmod) for the stock module tree — the
+# same role kmod + depmod-at-boot play in the NixOS boot (tarkin-modules).
+if [ -n "$KMOD_SRC" ] && [ -f "$KMOD_SRC" ]; then
+  install -m 755 "$KMOD_SRC" "$ROOTFS/bin/kmod"
+  for a in modprobe depmod insmod lsmod rmmod; do
+    ln -sf kmod "$ROOTFS/bin/$a"
+  done
+  echo "   kmod copied: $KMOD_SRC"
+else
+  echo "   [i] no kmod on host: busybox modprobe/insmod fallbacks will be used."
+fi
+# Carry loader/libraries for dynamically linked busybox/kmod copies.
+copy_libs() {
+  local bin=$1 lib
+  command -v ldd >/dev/null 2>&1 || return 0
+  ldd "$bin" 2>/dev/null | awk '/=> \//{print $3} /^\//{print $1}' | while read -r lib; do
     [[ -f "$lib" ]] || continue
     mkdir -p "$ROOTFS$(dirname "$lib")"
     cp -a "$lib" "$ROOTFS$lib" 2>/dev/null || true
   done || true
-fi
+}
+copy_libs "$BUSYBOX"
+[ -n "$KMOD_SRC" ] && [ -f "$ROOTFS/bin/kmod" ] && copy_libs "$ROOTFS/bin/kmod"
 
 echo "== Copying ChromeOS kernel modules ($KVER) and firmware..."
 cp -a "/lib/modules/$KVER" "$ROOTFS/lib/modules/"
-find "$ROOTFS/lib/modules/$KVER" -name '*.ko.gz' -type f -exec gzip -df {} + 2>/dev/null || true
-find "$ROOTFS/lib/modules/$KVER" -name '*.ko.xz' -type f -exec xz -df {} + 2>/dev/null || true
+DEPMOD=""
 if command -v depmod >/dev/null 2>&1; then
-  depmod -b "$ROOTFS" "$KVER" 2>/dev/null || warn "depmod failed; module autoloading may be incomplete (init tries insmod fallbacks)."
+  DEPMOD="$(command -v depmod)"
+elif [ -e "$ROOTFS/bin/depmod" ]; then
+  DEPMOD="$ROOTFS/bin/depmod"
+fi
+if [ -n "$DEPMOD" ]; then
+  # Decompress, then rebuild the module index (the stock modules.dep refers
+  # to the compressed names) — mirrors NixOS' tarkin-modules service.
+  find "$ROOTFS/lib/modules/$KVER" -name '*.ko.gz' -type f -exec gzip -df {} + 2>/dev/null || true
+  find "$ROOTFS/lib/modules/$KVER" -name '*.ko.xz' -type f -exec xz -df {} + 2>/dev/null || true
+  LD_LIBRARY_PATH="$ROOTFS/lib/x86_64-linux-gnu:$ROOTFS/usr/lib/x86_64-linux-gnu:$ROOTFS/lib64:$ROOTFS/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$DEPMOD" -b "$ROOTFS" "$KVER" 2>/dev/null \
+    || warn "depmod failed; module autoloading may be incomplete (init tries insmod fallbacks)."
 else
-  echo "   [i] depmod not found: copied modules.dep is reused as-is."
+  echo "   [i] no depmod available: modules left compressed, copied index reused (kernel insmod decompresses)."
 fi
 cp -a /lib/firmware/. "$ROOTFS/lib/firmware/"
 find "$ROOTFS/lib/firmware" -type f -name '*.xz' -exec xz -df {} + 2>/dev/null || true
@@ -454,8 +551,9 @@ cat <<DONE
 [+] Installer USB stick ready ($USB_DEV).
     1. Power off, plug the stick in, power on. At "OS verification is OFF" press Ctrl+U.
     2. The stock ChromeOS kernel boots (embedded initramfs), mounts this stick as
-       root, and the installer shell screen appears. Menu 1-4 are stubs
-       ("fonction non implementee"); menu 5 reboots. Power-off also leaves it.
+       root, and an interactive shell appears (prompt cm1406:~#): type commands.
+       'installer' shows the J1 menu screen (entries 1-4 are stubs, 5 reboots);
+       Ctrl+Alt+F2/F3 give more shells. Power-off also leaves it.
     3. Boot log of the session: partition 2 of the stick, /var/log/installer-boot.log
        (readable from ChromeOS by mounting the INSTALLER partition).
     4. Work files kept for inspection: $WORK (stock.bin read copy, kernel.bin, p2.img).
