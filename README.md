@@ -34,6 +34,7 @@ accéléré sur macOS ARM64. Ce qui reste utile et réversible : **mesurer la pl
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | architecture cible et organisation du dépôt |
 | [`docs/BOOT_PROCESS.md`](docs/BOOT_PROCESS.md) | chaîne coreboot/depthcharge, FIT/vboot, protocole de test |
 | [`docs/INSTALLER_USB.md`](docs/INSTALLER_USB.md) | clé USB bootable CM1406 éprouvée sur Linux (codebutnotnerd) et transposition honnête vers un installateur macOS |
+| [`docs/PROTOCOLE_TEST_USB.md`](docs/PROTOCOLE_TEST_USB.md) | protocole d'essai de boot J1 pour un tiers : préparation, signature sur machine, journal de bord |
 | [`docs/GRAPHICS.md`](docs/GRAPHICS.md) | Mali-G57, framebuffer → Metal, pourquoi c'est bloqué |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | jalons J0–J6, statuts, critères d'arrêt |
 | [`docs/etude-portage-macos-cm1406.md`](docs/etude-portage-macos-cm1406.md) | analyse détaillée de départ (document de travail) |
@@ -49,7 +50,7 @@ accéléré sur macOS ARM64. Ce qui reste utile et réversible : **mesurer la pl
 | `tools/handoff/boot_args.py` | encodeur `boot_args` **ARM64** conforme à `pexpert/arm64/boot.h` (testé) | `DEVELOPMENT` |
 | `tools/device-tree/fdt.py`, `dts_scan.py`, `extract_dtb.py` | parseur DTB, résumé JSON, extraction depuis une image | `DEVELOPMENT` |
 | `tools/hardware-info/collect.sh` | inventaire ChromeOS lecture seule, identifiants masqués | `DEVELOPMENT` |
-| `boot/architecture/stage0/` | payload de mesure : registres CPU, DT, journal, reset PSCI | `DEVELOPMENT` (jamais compilé ni exécuté) |
+| `boot/architecture/stage0/` | payload de mesure : registres CPU, DT, journal, reset PSCI | `DEVELOPMENT` (compilé sur hôte via zig cc, jamais exécuté) |
 | `boot/`, `kernel/`, `graphics/`, `hardware/` | notes d'ingénierie par domaine | `RESEARCH` |
 
 ## Vérifier le dépôt

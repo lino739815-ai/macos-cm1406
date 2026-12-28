@@ -10,7 +10,7 @@ firmware, ne modifie pas le firmware, et n'écrit jamais sur le stockage interne
 | Chemin | Rôle | Statut |
 |---|---|---|
 | `architecture/README.md` | conception du payload (contrat d'entrée, canaux de journal, empaquetage FIT) | `RESEARCH` |
-| `architecture/stage0/` | payload de mesure : registres CPU, DT, journal, reset PSCI | `DEVELOPMENT` (jamais compilé/exécuté) |
+| `architecture/stage0/` | payload de mesure : registres CPU, DT, journal, reset PSCI | `DEVELOPMENT` (compilé sur hôte via zig cc, jamais exécuté) |
 
 ## Ce qui n'est pas ici, et pourquoi
 

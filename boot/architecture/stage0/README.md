@@ -1,8 +1,9 @@
 # stage0 — payload de mesure (Tarkin)
 
-**Statut : `DEVELOPMENT`.** Ce code n'a **jamais été compilé pour cette cible** (aucun
-toolchain AArch64 n'était disponible dans l'environnement où il a été écrit) et **jamais
-exécuté** sur un CM1406. Il ne doit donc être présenté nulle part comme fonctionnel.
+**Statut : `DEVELOPMENT`.** Ce code a été **compilé sur hôte** avec zig cc (cible
+`aarch64-freestanding` générique, voir §Construction ; la voie GNU ci-dessous n'a pas été
+essayée dans l'environnement de développement) mais **jamais exécuté** sur un CM1406.
+Il ne doit donc être présenté nulle part comme fonctionnel.
 
 ## Ce que ce payload fait
 
@@ -40,6 +41,25 @@ exécuté** sur un CM1406. Il ne doit donc être présenté nulle part comme fon
 ```sh
 # toolchain croisé requis (gcc-aarch64-linux-gnu ou GNU Arm toolchain)
 make LOAD_ADDR=0x40080000
+```
+
+Alternative testée dans l'environnement de développement (aucun gcc AArch64 n'y est
+installable) : zig cc via PyPI, cible `aarch64-freestanding` générique. Le payload a été
+compilé ainsi (5680 octets, SHA-256 `dc7ae0f5…` pour ce build) — compilation vérifiée,
+exécution sur machine toujours pas :
+
+```sh
+pip install --user ziglang   # ou zig système, même version de commandes
+ZIG="python3 -m ziglang"
+$ZIG cc -target aarch64-freestanding -mcpu=generic -c start.S -o start.o
+for f in main log fdt_min; do
+  $ZIG cc -target aarch64-freestanding -mcpu=generic -std=c11 -O2 -ffreestanding \
+    -fno-builtin -nostdlib -mgeneral-regs-only -fno-stack-protector -fno-pic \
+    -mno-outline-atomics -c $f.c -o $f.o
+done
+$ZIG cc -target aarch64-freestanding -nostdlib -T linker.ld -Wl,--build-id=none \
+  -o stage0.elf start.o main.o log.o fdt_min.o
+$ZIG objcopy -O binary stage0.elf stage0.bin
 ```
 
 L'adresse de chargement **doit** correspondre à celle utilisée par l'empaquetage

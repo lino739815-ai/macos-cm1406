@@ -1,0 +1,147 @@
+# PROTOCOLE_TEST_USB — essai de boot J1 par un tiers (collègue)
+
+> **Statut** : `DEVELOPMENT` — procédure d'essai du jalon J1 (`docs/ROADMAP.md`), phases A–B de
+> `docs/INSTALLER_USB.md` §5. Remplir le journal de bord (§6) : sans lui, l'essai ne vaut rien.
+
+---
+
+## 1. But
+
+Trancher, sur un vrai CM1406, deux questions dans l'ordre :
+
+1. depthcharge accepte-t-il notre FIT dont le « kernel » est le payload non-Linux stage0
+   (`docs/BOOT_PROCESS.md` §4) `[THÉORIQUE]` jusque-là ?
+2. Que mesurent les registres lus par stage0 : `current_el` (V1), génération GIC (V2),
+   `id_aa64mmfr0` granule 16 K côté CPU (V3), présence PAC/FlagM ?
+
+Succès = un journal `MMAC1` complet récupéré et décodable par
+`tools/diagnostics/journal.py --check`. Le bureau macOS n'est **pas** l'objet de cet essai.
+
+## 2. Prérequis
+
+| Élément | Détail |
+|---|---|
+| Machine | ASUS CM1406 (`google,tarkin`), mode développeur activable, **données sauvegardées** (l'essai ne touche pas à l'eMMC, mais un retour arrière propre suppose ChromeOS intact) |
+| Clé USB | ≥ 8 Go, dédiée à l'essai (**tout son contenu sera effacé**), jamais l'eMMC ni un disque système |
+| PC hôte | Python 3.11 (stdlib), outils du dépôt (`tools/installer/`) |
+| Fichiers de la release | `stage0.itb` (FIT non signé), `usb-template.img.xz`, `SHA256SUMS` — vérifier les sommes **avant** tout flash |
+| (Optionnel, recommandé) | DTB réel Tarkin extrait d'une image de recovery ChromeOS (`tools/device-tree/extract_dtb.py`) pour reconstruire un FIT complet (§3 étape 2) ; le DTB fourni dans la release est **synthétique** (structure minimale étiquetée) |
+
+## 3. Procédure
+
+### Étape 1 — Préparer la clé sur le PC (revue par les yeux, pas à l'aveugle)
+
+```sh
+xz -dc usb-template.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
+sync
+```
+
+Remplacer `/dev/sdX` par le périphérique de **la clé USB uniquement** (vérifier avec
+`lsblk -o NAME,SIZE,MODEL,TRAN` : `TRAN=usb`, taille cohérente). Ne jamais utiliser
+`mmcblk0` ni un disque système. Alternative graphique : balenaEtcher / Device Recovery
+Utility (image locale), même exigence de cible.
+
+### Étape 2 — (Optionnel) FIT avec le vrai DTB
+
+Si un DTB Tarkin réel a été extrait, reconstruire le FIT avec le payload compilé :
+
+```sh
+python3 tools/installer/mk_fit.py --payload stage0.bin --dtb tarkin.dtb --out stage0.itb
+```
+
+Sinon, garder le `stage0.itb` de la release (DTB synthétique) : stage0 journalisera les
+registres CPU puis des champs `not-found` pour la partie DT — suffisant pour V1 et V3-CPU.
+
+### Étape 3 — Signer **sur le CM1406** (shell développeur ChromeOS)
+
+Copier `stage0.itb` et `tools/installer/sign-kernel.sh` sur la machine (Downloads), puis
+dans crosh → `shell` :
+
+```sh
+bash sign-kernel.sh --fit ~/MyFiles/Downloads/stage0.itb --out /var/tmp/kernel.bin
+# relire le plan affiché, puis seulement :
+bash sign-kernel.sh --fit ~/MyFiles/Downloads/stage0.itb --out /var/tmp/kernel.bin --execute
+```
+
+Contrôles intégrés : clés dev présentes, taille ≤ 64 Mio, `vbutil_kernel --verify`.
+Le script n'écrit que le fichier `--out` ; il refuse les chemins `/dev/*`.
+
+### Étape 4 — Recomposer l'image avec le blob signé, sur le PC
+
+```sh
+python3 tools/installer/mk_usb_image.py --out usb.img --size-mib 14336 --payload kernel.bin
+# puis reflasher usb.img sur la clé USB (étape 1, même prudence de cible)
+```
+
+### Étape 5 — Booter
+
+1. Mode développeur ChromeOS actif ; drapeaux USB boot : suivre `docs/BOOT_PROCESS.md`
+   §2/§6 (étapes manuelles, jamais automatisées par nos scripts).
+2. Clé insérée, redémarrer. À l'écran de vérification : `Ctrl+U` (ou « Boot from external
+   disk »).
+3. Issues possibles :
+   - **Le payload tourne** : il journalise puis redémarre la machine (PSCI). Récupération §4.
+   - **Écran noir / logo figé** : ne pas insister. Redémarrer sous ChromeOS (retirer la clé),
+     relever les drapeaux (`crossystem dev_boot_usb dev_boot_signed_only`), noter l'heure et
+     les LED dans le journal de bord. Un appui long sur Power efface le pstore : après un
+     échec, **ne pas** l'utiliser avant d'avoir relevé le journal (§4).
+
+### Étape 6 — Retour arrière (obligatoire, en fin d'essai)
+
+```sh
+crossystem dev_boot_usb=0 dev_boot_signed_only=1
+```
+
+Puis, si nécessaire, sortie du mode développeur (powerwash). Aucun essai ne se termine
+sans cette étape.
+
+## 4. Récupérer le journal
+
+Par ordre de préférence (détail : `tools/diagnostics/README.md` §3) :
+
+1. **pstore** : après le redémarrage provoqué par le payload, ChromeOS repart ; dans le
+    shell dev : `ls /sys/fs/pstore/` puis `cat /sys/fs/pstore/console-ramoops-0`. La zone
+    survit au redémarrage à chaud ; un appui long sur Power l'efface.
+2. **UART** : connecteur de debug Servo/CCD, 115200 8N1.
+
+Décodage :
+
+```sh
+python3 tools/diagnostics/journal.py --check captured.mmac1
+# ou, pour le détail complet + verdicts V1-V4 et PAC/FlagM :
+python3 tools/diagnostics/journal.py captured.mmac1
+```
+
+## 5. Critères de lecture
+
+| Observation dans le journal | Conclusion |
+|---|---|
+| `current_el=2` | V1 favorable : shim EL2 possible |
+| `current_el=1` | V1 partiel : patchs EL1 seulement |
+| `irq_controller=arm,gic-v3` | V2 : code de routage GICv3 à écrire |
+| `id_aa64mmfr0` bits [23:20] ≠ `0b0000` | V3 (CPU) : granule 16 K supporté — suffisance DMA **non** prouvée |
+| `log_overflow=1` | journal tronqué : canal suivant plus large (UART) |
+| Pas de journal du tout | échec d'acceptation ou de boot : relever §6 et revenir |
+
+## 6. Journal de bord de l'essai (à remplir et retourner)
+
+```
+date/heure            :
+machine (sku, révision si connues — masquer tout identifiant personnel) :
+commit / version du kit testé :
+hash SHA-256 de stage0.itb et du kernel.bin signé :
+drapeaux crossystem avant/après :
+canal de récupération (pstore / UART) :
+sortie brute du journal (fichier joint, identifiants masqués) :
+résultat journal.py --check (verdicts V1-V4, PAC, FlagM) :
+retour arrière effectué (oui/non) :
+observations libres (écran, délais, LED, bruits) :
+```
+
+## 7. Sécurité
+
+* La clé USB visée est **externe et dédiée** ; tout autre périphérique est hors limites.
+* Aucune écriture firmware/SPI/eMMC n'est demandée ni autorisée par ce protocole
+  (`AGENTS.md` §1.1).
+* Les rapports partagés ne doivent contenir ni numéro de série, ni adresse MAC, ni UUID
+  de partition (`AGENTS.md` §4).

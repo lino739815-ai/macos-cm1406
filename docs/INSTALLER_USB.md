@@ -145,8 +145,9 @@ Alignée sur `docs/ROADMAP.md` (J1 → J4) :
      `[NON VERIFIE sur matériel]` pour l'acceptation de notre payload non-Linux.
   3. Sur PC/Mac : `mk_usb_image.py --payload <blob signé>`, puis flash de la **clé USB externe**
      désignée par l'utilisateur (étape manuelle).
-  `[EXPÉRIMENTAL]` : les deux constructeurs sont testés sur fixtures ; aucun payload réel n'existe
-  encore (stage0 non compilé faute de toolchain AArch64 dans l'environnement de développement).
+  `[EXPÉRIMENTAL]` : les constructeurs sont testés sur fixtures ; le payload stage0 est
+  désormais compilé sur hôte (zig cc, `aarch64-freestanding` générique) mais **jamais exécuté**
+  sur machine, et le DTB embarqué dans le kit de test est synthétique faute de DTB Tarkin extrait.
 * **Phase B — mesure (J1).** Boot `Ctrl+U` du payload stage0, journal récupéré par UART ou
   pstore/ramoops (le fait §3 — survie au redémarrage à chaud — renforce ce canal). Critère go/no-go
   de la roadmap J1.
