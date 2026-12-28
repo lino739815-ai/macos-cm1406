@@ -509,6 +509,49 @@ class TestShiftedSuperblock(unittest.TestCase):
                     self.assertEqual(fs.read_bytes("/hello.txt"), b"cm1406-ok\n")
 
 
+class TestElfParser(unittest.TestCase):
+    def test_interp_and_needed(self) -> None:
+        # Minimal ELF64-LE: header + PT_LOAD(whole file) + PT_INTERP +
+        # PT_DYNAMIC(DT_STRTAB, 2x DT_NEEDED, DT_NULL).
+        interp = b"/lib/ld-linux-aarch64.so.1\0"
+        strtab = b"\0libc.so.6\0libmount.so.1\0"
+        phnum = 3
+        phoff = 64
+        phsize = phnum * 56
+        interp_off = phoff + phsize
+        dyn_off = interp_off + len(interp)
+        dyn_off = (dyn_off + 7) & ~7
+        strtab_off = dyn_off + 4 * 16
+        total = strtab_off + len(strtab)
+        img = bytearray(total)
+        img[0:4] = b"\x7fELF"
+        img[4] = 2  # 64-bit
+        img[5] = 1  # little-endian
+        struct.pack_into("<HHI", img, 16, 2, 0xB7, 1)  # ET_EXEC, aarch64, v1
+        struct.pack_into("<QQQ", img, 24, 0, phoff, 0)
+        struct.pack_into("<IHHHHHH", img, 48, 0, 64, 56, phnum, 64, 0, 0)
+        base = 0x400000
+
+        def phdr(i, p_type, p_offset, p_filesz):
+            struct.pack_into("<IIQQQQQQ", img, phoff + i * 56,
+                             p_type, 5, p_offset, base + p_offset,
+                             base + p_offset, p_filesz, p_filesz, 0x1000)
+        phdr(0, 1, 0, total)                    # PT_LOAD
+        phdr(1, 3, interp_off, len(interp))     # PT_INTERP
+        phdr(2, 2, dyn_off, 4 * 16)             # PT_DYNAMIC
+        img[interp_off:interp_off + len(interp)] = interp
+        struct.pack_into("<qQ", img, dyn_off + 0 * 16, 3, base + strtab_off)
+        struct.pack_into("<qQ", img, dyn_off + 1 * 16, 1, 1)   # libc.so.6
+        struct.pack_into("<qQ", img, dyn_off + 2 * 16, 1, 11)  # libmount.so.1
+        struct.pack_into("<qQ", img, dyn_off + 3 * 16, 0, 0)
+        img[strtab_off:strtab_off + len(strtab)] = strtab
+        interp_out, needed = build_img._elf_interp_and_needed(bytes(img))
+        self.assertEqual(interp_out, "/lib/ld-linux-aarch64.so.1")
+        self.assertEqual(needed, ["libc.so.6", "libmount.so.1"])
+        self.assertEqual(build_img._elf_interp_and_needed(b"pas un ELF"),
+                         (None, []))
+
+
 class TestMergedUsrLookup(unittest.TestCase):
     def test_symlink_intermediate_components(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
