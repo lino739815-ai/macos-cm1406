@@ -7,7 +7,11 @@
  *   3. emit a MMAC1 log on the first available channel:
  *        - a UART already configured by the firmware (8250/16550 or PL011), or
  *        - the tail of the ramoops region declared in the device tree;
- *   4. reset the machine through PSCI (conduit taken from the device tree "method").
+ *   4. mirror an installer-shell screen (ui.c) into the log as ui_* lines, and
+ *      draw it on the simplefb framebuffer if the previous stage described one
+ *      in the device tree (stub interface: no function behind it, no writes);
+ *   5. reset the machine through PSCI (conduit taken from the device tree "method"),
+ *      after a short pause so a drawn screen stays readable.
  *
  * It does NOT: load a kernel, write to storage, touch the firmware, or enable anything.
  *
@@ -20,6 +24,7 @@
 
 #include "fdt_min.h"
 #include "log.h"
+#include "ui.h"
 
 extern void psci_system_reset(void);
 
@@ -48,6 +53,19 @@ READ_SYSREG(read_pfr0, "id_aa64pfr0_el1")
 READ_SYSREG(read_pfr1, "id_aa64pfr1_el1")
 READ_SYSREG(read_mmfr0, "id_aa64mmfr0_el1")
 READ_SYSREG(read_cntfrq, "cntfrq_el0")
+READ_SYSREG(read_cntvct, "cntvct_el0")
+
+/* Bounded pause so a drawn installer screen stays readable before reset. */
+static void wait_seconds(uint64_t seconds)
+{
+    uint64_t freq = read_cntfrq();
+    uint64_t end;
+    if (freq == 0)
+        return;
+    end = read_cntvct() + seconds * freq;
+    while (read_cntvct() < end)
+        __asm__ volatile("wfi");
+}
 
 /* ------------------------------------------------------------------- output */
 
@@ -117,6 +135,8 @@ void stage0_main(uint64_t dtb, uint64_t unused)
     static char buffer[8192];
     static char model[64];
     struct fdt_match memory, gic, uart, ramoops;
+    struct fdt_framebuffer fb;
+    int fb_found = 0;
     struct console console = {0, 0};
     uint32_t a_cells, s_cells;
 
@@ -192,12 +212,28 @@ void stage0_main(uint64_t dtb, uint64_t unused)
         log_kv_str("ramoops", "not-found");
     }
 
+    if (fdt_framebuffer((const void *)(uintptr_t)dtb, &fb)) {
+        fb_found = 1;
+        log_kv_str("fb", "simplefb");
+        log_kv_hex("fb_base", fb.reg_base);
+        log_kv_dec("fb_width", fb.width);
+        log_kv_dec("fb_height", fb.height);
+        log_kv_dec("fb_stride", fb.stride);
+        log_kv_str("fb_format", fb.format[0] ? fb.format : "(none)");
+    } else {
+        log_kv_str("fb", "not-found");
+    }
+    ui_log_lines();
+
     log_kv_dec("log_bytes", log_len());
     log_kv_dec("log_overflow", (uint64_t)log_overflowed());
     log_end();
 
     console_write(&console, log_data());
     ramoops_emit(&ramoops);
+
+    if (fb_found && ui_draw(&fb))
+        wait_seconds(15);
 
     psci_system_reset();
     for (;;)

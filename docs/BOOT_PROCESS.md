@@ -93,6 +93,16 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
   re-vérifiées par le CLI OpenSSL indépendant ; blob extrait de la partition KERN-A d'une
   image USB 256 Mio construite par `mk_usb_image.py` identique octet pour octet. Reste
   `[THÉORIQUE]` : l'acceptation par depthcharge, jamais exécutée sur un CM1406.
+* Condition machine pour tout essai USB (méthode `boot-nixos-on-cm1406`, fonction
+  `tarkin_enable_usb_boot` de son `install.sh`) : `crossystem dev_boot_usb=1` (ou
+  `dev_boot_external=1`) **et** `dev_boot_signed_only=0` — sans ces flags, depthcharge
+  refuse un noyau USB signé dev et affiche une erreur avant tout chargement du payload.
+  Le protocole (`docs/PROTOCOLE_TEST_USB.md` étape 0) les impose avant le premier essai.
+* Écran du payload `[EXPÉRIMENTAL]` : stage0 dessine un shell d'installation (fonctions
+  absentes) sur le framebuffer simplefb décrit dans le FDT quand il existe, et journalise
+  le même texte en clés `ui_*` — l'affichage effectif reste `[THÉORIQUE]` tant que le
+  nœud simplefb de depthcharge/Tarkin n'est pas observé. Le DTB synthétique de test porte
+  le compatible de carte `google,tarkin` (matching depthcharge) ; l'arbre reste minimal.
 * Paramètres vérifiés sur un CM1406 réel par un projet tiers Linux (voir `docs/INSTALLER_USB.md`
   §3) : partition noyau de 64 Mio commençant au secteur 8192 (`cgpt -t kernel`, attributs
   priorité 15 / essais 1), enveloppe signée `futility vbutil_kernel` avec les clés dev de ChromeOS

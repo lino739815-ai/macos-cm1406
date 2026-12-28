@@ -39,12 +39,18 @@ import mk_usb_image  # noqa: E402
 
 
 def synthetic_dtb() -> bytes:
-    """Minimal valid DTB for structure-only boot tests. Clearly labelled."""
+    """Minimal valid DTB for structure-only boot tests. Clearly labelled.
+
+    The root compatible is the board string "google,tarkin" on purpose:
+    depthcharge board matching keys off it, so a synthetic tree must carry
+    it to be considered at all — the tree itself stays synthetic/minimal
+    (see the model string, and docs).
+    """
     return mk_fit.build_fdt({
         "name": "",
         "props": {
             "model": "SYNTHETIC J1 TEST DTB - NOT google,tarkin",
-            "compatible": ["google,tarkin-synthetic"],
+            "compatible": ["google,tarkin"],
             "#address-cells": ("u32", [2]),
             "#size-cells": ("u32", [2]),
         },
