@@ -16,6 +16,7 @@ REQUIRED_DOCS = [
     "docs/GRAPHICS.md",
     "docs/ROADMAP.md",
     "docs/ALTERNATIVES.md",
+    "docs/ANATHEMA_TRANSFER.md",
 ]
 
 STATUS_WORDS = (

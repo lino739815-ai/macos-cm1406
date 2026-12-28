@@ -7,6 +7,7 @@ observent la machine, ils ne la modifient pas.
 |---|---|---|---|
 | `device-tree/fdt.py` | Python 3 (stdlib) | parseur FDT/DTB minimal et strict | `tests/test_fdt.py` |
 | `device-tree/dts_scan.py` | Python 3 (stdlib) | résumé JSON d'un DTB : GIC, mémoire, mmc, i2c, usb, wifi, ramoops | `tests/test_fdt.py` |
+| `handoff/boot_args.py` | Python 3 (stdlib) | encode la structure `boot_args` ARM64 (ABI XNU), sans démarrer de noyau | `tests/test_boot_args.py` |
 | `device-tree/extract_dtb.py` | Python 3 (stdlib) | extrait les DTB d'une image (recovery ChromeOS, blob noyau) — sans toucher à la machine | `tests/test_extract_dtb.py` |
 | `hardware-info/collect.sh` | bash | inventaire ChromeOS lecture seule, identifiants masqués | `tests/test_scripts_safety.py` |
 | `diagnostics/` | doc | ce qu'il faut mesurer, et comment lire le journal de stage0 | — |

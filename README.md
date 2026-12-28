@@ -38,11 +38,13 @@ accéléré sur macOS ARM64. Ce qui reste utile et réversible : **mesurer la pl
 | [`docs/etude-portage-macos-cm1406.md`](docs/etude-portage-macos-cm1406.md) | analyse détaillée de départ (document de travail) |
 | [`docs/prompt-agent-portage-cm1406.md`](docs/prompt-agent-portage-cm1406.md) | prompts d'exécution pour agents |
 | [`docs/ALTERNATIVES.md`](docs/ALTERNATIVES.md) | si le but est d'**utiliser** macOS : les voies réalistes, et pourquoi le CM1406 n'en est pas une |
+| [`docs/ANATHEMA_TRANSFER.md`](docs/ANATHEMA_TRANSFER.md) | ce qui se transfère d'Anathema vers ARM64 (et ce qui ne se transfère pas) |
 
 ## Code
 
 | Chemin | Rôle | Statut |
 |---|---|---|
+| `tools/handoff/boot_args.py` | encodeur `boot_args` **ARM64** conforme à `pexpert/arm64/boot.h` (testé) | `DEVELOPMENT` |
 | `tools/device-tree/fdt.py`, `dts_scan.py`, `extract_dtb.py` | parseur DTB, résumé JSON, extraction depuis une image | `DEVELOPMENT` |
 | `tools/hardware-info/collect.sh` | inventaire ChromeOS lecture seule, identifiants masqués | `DEVELOPMENT` |
 | `boot/architecture/stage0/` | payload de mesure : registres CPU, DT, journal, reset PSCI | `DEVELOPMENT` (jamais compilé ni exécuté) |
