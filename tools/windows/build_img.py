@@ -41,7 +41,7 @@ from pathlib import Path
 import extfs
 import gpt
 import vboot
-from _texts import INIT, INSTALLER_SH
+from _texts import INIT, INSTALLER_SH, INSTALL_LINUX
 
 CMDLINE = ('console= loglevel=7 init=/sbin/init root=PARTUUID=%U/PARTNROFF=1 '
            'rootwait rw noinitrd net.ifnames=0 '
@@ -63,7 +63,8 @@ DEVKEYS_URL_TEMPLATES = [
 ]
 BUSYBOX_APPLETS = ("sh mount umount modprobe insmod rmmod lsmod depmod gzip zcat "
                    "sleep clear tee find ls cat mkdir mknod stty dmesg grep sed awk "
-                   "head tail df lsblk blkid mountpoint poweroff reboot halt").split()
+                   "head tail df lsblk blkid mountpoint poweroff reboot halt cp mv rm "
+                   "sync dd tar env hostname uname id date ln touch chmod readlink").split()
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
@@ -594,6 +595,9 @@ def build_staging(staging: Path, symlinks: dict, tool_modes=None,
     (staging / "sbin" / "init").write_text(INIT, encoding="utf-8", newline="\n")
     (staging / "usr" / "local" / "bin" / "installer.sh").write_text(
         INSTALLER_SH, encoding="utf-8", newline="\n")
+    (staging / "usr" / "local" / "bin" / "install-linux.sh").write_text(
+        INSTALL_LINUX, encoding="utf-8", newline="\n")
+    (staging / "etc" / "cm1406-installer").write_text("installer\n", encoding="utf-8")
     merged = dict(symlinks)
     modes = {}
     if with_busybox:
@@ -602,7 +606,32 @@ def build_staging(staging: Path, symlinks: dict, tool_modes=None,
         modes["bin/busybox"] = 0o755
     if tool_modes:
         modes.update(tool_modes)
-    modes.update({"sbin/init": 0o755, "usr/local/bin/installer.sh": 0o755})
+    modes.update({"sbin/init": 0o755, "usr/local/bin/installer.sh": 0o755,
+                  "usr/local/bin/install-linux.sh": 0o755})
+    # Installed-system payload: snapshot of the whole staging tree (minus
+    # the share dir itself) under usr/local/share/cm1406/system. The
+    # on-target install-linux script copies it to RAM, then overlays it
+    # onto the root and flips the installer marker. Modes and symlinks
+    # are mirrored under the payload prefix (writer defaults files to
+    # 0644 and records symlinks from the map, not the host).
+    payload_prefix = "usr/local/share/cm1406/system/"
+    payload_tmp = staging.parent / "cm1406-system-payload"
+    if payload_tmp.exists():
+        shutil.rmtree(payload_tmp)
+
+    def _ignore(dirpath, names):
+        if Path(dirpath) == staging / "usr" / "local" and "share" in names:
+            return ["share"]
+        return []
+
+    shutil.copytree(staging, payload_tmp, ignore=_ignore)
+    payload_root = staging / "usr" / "local" / "share" / "cm1406" / "system"
+    payload_root.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(payload_tmp), str(payload_root))
+    for rel, m in list(modes.items()):
+        modes[payload_prefix + rel] = m
+    for rel, tgt in list(merged.items()):
+        merged[payload_prefix + rel] = tgt
     return {"symlinks": merged, "modes": modes}
 
 

@@ -76,6 +76,13 @@ machine — c'est la méthode prouvée sur cette carte) :
    J1 en menu (entrées 1-4 = stubs « fonction non implémentée », 5 = redémarrer) ;
    `reboot`/`poweroff` quittent. Ctrl+Alt+F2/F3 = shells supplémentaires.
    Journal de session : partition 2 de la clé, `/var/log/installer-boot.log`.
+6. Installation (façon NixOS, depuis vt2) : sur Ctrl+Alt+F2, lancez
+   `install-linux`. Le script vérifie le boot USB, demande confirmation
+   (tapez `INSTALLER`), copie le système embarqué dans la RAM, remplace le
+   contenu de la clé par CM1406 Linux installé, vérifie, puis propose le reboot.
+   Le noyau déjà signé démarre alors le système installé (même layout GPT).
+   Aucun disque interne n'est jamais touché (règle du dépôt). Statut :
+   `[EXPÉRIMENTAL]` (script + tests côté hôte ; boot installé à confirmer).
 
 Le script ne fait qu'**lire** la partition kernel interne et copier
 `/lib/modules` + `/lib/firmware` vers la clé ; seule la clé nommée est écrite
