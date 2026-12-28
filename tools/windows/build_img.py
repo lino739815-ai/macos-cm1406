@@ -345,26 +345,34 @@ def _dump_probe(recovery_bin: Path, parts) -> None:
             log(f"diag p{part['index']}: fs bs={fs.block_size} "
                 f"blocs={fs.blocks_count} inodes={fs.inodes_count} "
                 f"ipg={fs.inodes_per_group} desc={fs.desc_size}")
-            for probe_path in ("/", "/usr/bin", "/usr/lib/modules"):
+            def _names(path):
                 try:
-                    names = [n for n, _i, _t in fs.listdir(probe_path)]
-                    log(f"diag {probe_path}: {len(names)} entrees {names[:10]}")
+                    return [n for n, _i, _t in fs.listdir(path)]
                 except Exception as exc:  # noqa: BLE001
-                    log(f"diag {probe_path}: ECHEC {exc}")
-            try:
-                bmode, _bsize = fs.stat("/bin")
-                log(f"diag /bin: mode=0o{bmode:o}")
-                if (bmode & extfs.S_IFMT) == extfs.S_IFLNK:
-                    log(f"diag /bin -> {fs.readlink('/bin')!r}")
-            except Exception as exc:  # noqa: BLE001
-                log(f"diag /bin: ECHEC {exc}")
-            for probe_dir in ("/bin", "/usr/bin", "/sbin", "/usr/sbin"):
+                    return [f"ECHEC {exc}"]
+            log(f"diag /bin ({len(_names('/bin'))}): {_names('/bin')[:40]}")
+            for probe_path in ("/lib", "/bin/sh", "/usr/bin/sh", "/bin/dash",
+                               "/usr/bin/dash", "/bin/bash", "/usr/bin/busybox"):
                 try:
-                    hits = [n for n, _i, _t in fs.listdir(probe_dir)
-                            if "busybox" in n]
-                    log(f"diag busybox dans {probe_dir}: {hits}")
+                    mode, size = fs.stat(probe_path)
+                    extra = ""
+                    if (mode & extfs.S_IFMT) == extfs.S_IFLNK:
+                        extra = f" -> {fs.readlink(probe_path)!r}"
+                    log(f"diag stat {probe_path}: mode=0o{mode:o} taille={size}{extra}")
                 except Exception as exc:  # noqa: BLE001
-                    log(f"diag busybox dans {probe_dir}: ECHEC {exc}")
+                    log(f"diag stat {probe_path}: ABSENT ({exc})")
+            libnames = _names("/usr/lib")
+            log(f"diag /usr/lib ({len(libnames)}): {libnames[:20]}")
+            log(f"diag /usr/lib module-hits: {[n for n in libnames if 'module' in n]}")
+            usrbin = set(_names("/usr/bin"))
+            wanted = ["sh", "dash", "bash", "ash", "sash", "busybox", "mount",
+                      "umount", "ls", "cat", "echo", "kmod", "depmod",
+                      "modprobe", "insmod", "lsmod", "mkdir", "cp", "mv",
+                      "dmesg", "poweroff", "reboot", "sleep", "grep", "sed"]
+            log(f"diag /usr/bin presents: {[w for w in wanted if w in usrbin]}")
+            binset = set(_names("/bin"))
+            log(f"diag /bin presents: {[w for w in wanted if w in binset]}")
+
 
 
 def _read_busybox(fs: extfs.ExtFSReader) -> bytes:
