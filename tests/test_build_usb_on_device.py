@@ -125,6 +125,12 @@ class TestEmbeddedInstallerUi(unittest.TestCase):
                               check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("installer.sh", script)
+        # Interactive shells are respawned on the consoles; module loads are
+        # logged (never silently swallowed) for on-device diagnosis.
+        self.assertIn("spawn_shell", script)
+        self.assertIn("sh -i", script)
+        self.assertIn("modprobe", script)
+        self.assertIn("/var/log/installer-boot.log", script)
 
 
 if __name__ == "__main__":

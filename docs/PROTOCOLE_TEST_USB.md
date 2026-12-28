@@ -61,8 +61,10 @@ tourne dans un rootfs minimal sur la partition 2 de la clé. Outil :
    (remplacer `sdX` par la clé ; taper le chemin exact pour confirmer l'effacement).
    Le script vérifie les flags de l'étape 0 en lecture seule avant toute écriture
    (aucun script du repo ne les modifie automatiquement — règle de sécurité).
-4. Éteindre, clé insérée, Ctrl+U. L'écran d'installation J1 s'affiche en texte :
-   choix 1-4 = stubs (« fonction non implémentée »), choix 5 = redémarrer.
+4. Éteindre, clé insérée, Ctrl+U. Un shell interactif démarre (`cm1406:~#`) :
+   tapez vos commandes (`lsblk`, `df -h`, `dmesg`…) ; `installer` affiche l'écran
+   J1 en menu (entrées 1-4 = stubs « fonction non implémentée », 5 = redémarrer) ;
+   `reboot`/`poweroff` quittent. Ctrl+Alt+F2/F3 = shells supplémentaires.
    Journal de session : partition 2 de la clé, `/var/log/installer-boot.log`.
 
 Le script ne fait qu'**lire** la partition kernel interne et copier

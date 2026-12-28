@@ -111,7 +111,13 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
   `root=PARTUUID=%U/PARTNROFF=1`), méthode prouvée sur cette carte par
   `boot-nixos-on-cm1406` ; outil du projet : `tools/installer/build-usb-on-device.sh`
   (tourne sur le CM1406 — le binaire stock est lu sur la machine, jamais committé ni
-  emporté). Le payload stage0 bare-metal reste une référence J1, plus la voie de boot.
+  emporté). Le rootfs démarre sur un shell interactif busybox (`cm1406:~#`) : les
+  modules stock y sont chargés via le vrai kmod copié par le builder (depmod au
+  build, comme le service `tarkin-modules` de NixOS décompresse + `depmod -a` au
+  boot) — c'est la condition pour avoir écran (fbcon) et clavier ; l'installation
+  s'automatisera ensuite par scripts lancés depuis ce shell, et l'écran menu J1
+  reste la commande `installer`. Le payload stage0 bare-metal reste une référence
+  J1, plus la voie de boot.
 * Paramètres vérifiés sur un CM1406 réel par un projet tiers Linux (voir `docs/INSTALLER_USB.md`
   §3) : partition noyau de 64 Mio commençant au secteur 8192 (`cgpt -t kernel`, attributs
   priorité 15 / essais 1), enveloppe signée `futility vbutil_kernel` avec les clés dev de ChromeOS
