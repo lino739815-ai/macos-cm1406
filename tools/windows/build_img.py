@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""Build the CM1406 installer .img from any PC (Windows double-click or CLI).
+
+What it does (pure Python stdlib, no other tool required):
+
+1. Downloads the official ChromeOS recovery image for ASUS CM14 (CM1406)
+   -- board TARKIN -- from Google's servers (dl.google.com), resolving the
+   current URL from recovery.conf (host/scheme validated), and verifies the
+   .bin MD5 from the same entry.
+2. Extracts the stock kernel blob from the recovery image GPT and re-signs
+   it with the public ChromeOS developer keys (downloaded from upstream
+   vboot on GitHub), cmdline replaced -- the pure-Python equivalent of
+   `futility vbutil_kernel --repack --flags 0`.
+3. Extracts busybox, the kernel modules and the firmware matching that
+   kernel from the recovery rootfs (pure-Python ext4 reader).
+4. Assembles a minimal Linux rootfs (interactive shell, see _texts.py) and
+   writes it as an ext2 image (pure-Python writer), then packs everything
+   into a flashable GPT disk image: cm1406-shell.img (p1 signed stock
+   kernel verified inside the image, p2 INSTALLER rootfs), with SHA-256.
+
+Nothing from Google's image is committed to this repo: everything is
+downloaded and processed locally at build time. Requires internet access
+and ~10 GB of free disk space (recovery zip + .bin), removed afterwards
+unless --keep is given. Then flash cm1406-shell.img to a >= 8 GiB USB
+stick (balenaEtcher / Rufus / dd) and boot the CM1406 with Ctrl+U after
+the manual crossystem step 0 (docs/PROTOCOLE_TEST_USB.md).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import shutil
+import sys
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+
+import extfs
+import gpt
+import vboot
+from _texts import INIT, INSTALLER_SH
+
+CMDLINE = ('console= loglevel=7 init=/sbin/init root=PARTUUID=%U/PARTNROFF=1 '
+           'rootwait rw noinitrd net.ifnames=0 '
+           'lsm=capability,landlock,yama,bpf cpuidle.governor=teo '
+           'irqchip.gicv3_pseudo_nmi=1 cm1406.installer=j1')
+RECOVERY_CONF_URL = "https://dl.google.com/dl/edgedl/chromeos/recovery/recovery.conf"
+# Pinned fallback (ASUS CM14 / CM1406, board TARKIN) if recovery.conf is
+# unreachable at build time. The live conf is preferred (always latest).
+FALLBACK_ENTRY = {
+    "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/"
+           "chromeos_16868.39.0_skywalker_recovery_stable-channel_SkywalkerMPKeys-v15.bin.zip",
+    "md5": "1378fc6b00b76cd0d80208577b2a0fbf",
+    "zipfilesize": "3032399492",
+    "filesize": "6176433152",
+}
+DEVKEYS_FILES = ("kernel.keyblock", "kernel_data_key.vbprivk")
+DEVKEYS_URL_TEMPLATES = [
+    "https://raw.githubusercontent.com/coreboot/vboot/{branch}/tests/devkeys/{name}",
+]
+BUSYBOX_APPLETS = ("sh mount umount modprobe insmod rmmod lsmod depmod gzip zcat "
+                   "sleep clear tee find ls cat mkdir mknod stty dmesg grep sed awk "
+                   "head tail df lsblk blkid mountpoint poweroff reboot halt").split()
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def download(url: str, dest: Path, expected_size: int = 0, label: str = "") -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "cm1406-img-builder"})
+    log(f"  telechargement {label or url} ...")
+    done = 0
+    last_report = 0
+    with urllib.request.urlopen(req, timeout=120) as resp, open(dest, "wb") as out:
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+            done += len(chunk)
+            if done - last_report >= 256 * 1024 * 1024:
+                last_report = done
+                log(f"    {done // (1024*1024)} Mio recus...")
+    log(f"  recu: {done} octets")
+    if expected_size and done != expected_size:
+        raise SystemExit(f"erreur: taille inattendue pour {dest.name}: "
+                         f"{done} != {expected_size} (telechargement incomplet ?)")
+    return dest
+
+
+def md5_of(path: Path) -> str:
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def sha256_of(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# ------------------------------------------------------------ recovery image
+
+
+def resolve_recovery_entry() -> dict:
+    """Latest TARKIN entry from Google's recovery.conf (validated URL)."""
+    try:
+        req = urllib.request.Request(RECOVERY_CONF_URL,
+                                     headers={"User-Agent": "cm1406-img-builder"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            text = resp.read().decode("utf-8", "replace")
+    except Exception as exc:  # noqa: BLE001 - fall back to the pinned entry
+        log(f"[!] recovery.conf inaccessible ({exc}); repli sur l'entree epinglee.")
+        return dict(FALLBACK_ENTRY)
+    blocks = text.replace("\r\n", "\n").split("\n\n")
+    for block in blocks:
+        entry = {}
+        for line in block.splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                entry[k.strip()] = v.strip()
+        if entry.get("hwidmatch", "").startswith("^TARKIN"):
+            url = entry.get("url", "")
+            parsed = urllib.parse.urlparse(url)
+            if (parsed.scheme != "https" or parsed.netloc != "dl.google.com"
+                    or not parsed.path.startswith("/dl/edgedl/chromeos/recovery/")):
+                raise SystemExit(f"erreur: URL recovery.conf non fiable refusee: {url}")
+            log(f"  image recovery TARKIN: {entry.get('name', '?')}")
+            log(f"  version {entry.get('version', '?')}, zip "
+                f"{int(entry.get('zipfilesize', '0')) // (1024*1024)} Mio")
+            return entry
+    log("[!] aucune entree TARKIN dans recovery.conf; repli sur l'entree epinglee.")
+    return dict(FALLBACK_ENTRY)
+
+
+def extract_bin(zip_path: Path, bin_path: Path, expected_size: int = 0) -> Path:
+    with zipfile.ZipFile(zip_path) as zf:
+        candidates = [i for i in zf.infolist() if i.filename.endswith(".bin")]
+        if not candidates:
+            raise SystemExit("erreur: aucun fichier .bin dans le zip de recovery")
+        info = max(candidates, key=lambda i: i.file_size)
+        log(f"  extraction de {info.filename} ({info.file_size} octets)...")
+        with zf.open(info) as src, open(bin_path, "wb") as out:
+            shutil.copyfileobj(src, out, length=8 * 1024 * 1024)
+    if expected_size and bin_path.stat().st_size != expected_size:
+        raise SystemExit("erreur: taille du .bin extrait inattendue")
+    return bin_path
+
+
+def ensure_recovery(work: Path, recovery_arg: str) -> Path:
+    if recovery_arg:
+        p = Path(recovery_arg)
+        if p.suffix == ".bin":
+            return p
+        if p.suffix == ".zip":
+            bin_path = work / "recovery.bin"
+            return extract_bin(p, bin_path)
+        raise SystemExit("erreur: --recovery attend un fichier .bin ou .zip")
+    bin_path = work / "recovery.bin"
+    if bin_path.exists():
+        log(f"  recovery.bin deja present: {bin_path}")
+        return bin_path
+    entry = resolve_recovery_entry()
+    zip_path = work / "recovery.zip"
+    if not zip_path.exists():
+        download(entry["url"], zip_path,
+                 expected_size=int(entry.get("zipfilesize", "0") or 0),
+                 label="image de restauration ChromeOS (environ 3 Go)")
+    extract_bin(zip_path, bin_path,
+                expected_size=int(entry.get("filesize", "0") or 0))
+    expected_md5 = entry.get("md5", "")
+    if expected_md5:
+        log("  verification md5 du .bin...")
+        actual = md5_of(bin_path)
+        if actual.lower() != expected_md5.lower():
+            raise SystemExit(f"erreur: md5 du .bin {actual} != attendu {expected_md5}")
+        log("  md5 OK")
+    return bin_path
+
+
+def ensure_devkeys(work: Path) -> Path:
+    keys_dir = work / "devkeys"
+    keys_dir.mkdir(parents=True, exist_ok=True)
+    for name in DEVKEYS_FILES:
+        dest = keys_dir / name
+        ok = False
+        if dest.exists():
+            try:
+                if name == "kernel.keyblock":
+                    vboot.parse_keyblock(dest.read_bytes())
+                else:
+                    vboot.parse_private_key(dest.read_bytes())
+                ok = True
+            except Exception:  # noqa: BLE001 - re-download below
+                ok = False
+        if not ok:
+            last_exc = None
+            for branch in ("main", "master"):
+                url = DEVKEYS_URL_TEMPLATES[0].format(branch=branch, name=name)
+                try:
+                    download(url, dest, label=f"cle dev publique {name}")
+                    last_exc = None
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    last_exc = exc
+            if last_exc is not None:
+                raise SystemExit(f"erreur: impossible de telecharger {name}: {last_exc}")
+    kb = (keys_dir / "kernel.keyblock").read_bytes()
+    priv = (keys_dir / "kernel_data_key.vbprivk").read_bytes()
+    _s, alg_kb, n_kb = vboot.parse_keyblock(kb)
+    alg_p, n_p, _e, _d = vboot.parse_private_key(priv)
+    if alg_kb != alg_p or n_kb != n_p:
+        raise SystemExit("erreur: les cles dev telechargees ne correspondent pas")
+    return keys_dir
+
+
+# ------------------------------------------------------------- kernel + rootfs
+
+
+def find_stock_kernel(recovery_bin: Path, keys_dir: Path) -> bytes:
+    kb = (keys_dir / "kernel.keyblock").read_bytes()
+    priv = (keys_dir / "kernel_data_key.vbprivk").read_bytes()
+    errors = []
+    with open(recovery_bin, "rb") as f:
+        parts = gpt.read_partitions(f)
+        for part in parts:
+            if part["type_guid"] != gpt.TYPE_CHROMEOS_KERNEL:
+                continue
+            size = min(part["sectors"] * gpt.SECTOR, 64 * 1024 * 1024)
+            f.seek(part["first_lba"] * gpt.SECTOR)
+            blob = f.read(size)
+            try:
+                info = vboot.parse_and_verify(blob)
+            except Exception as exc:  # noqa: BLE001 - try next slot
+                errors.append(f"p{part['index']}: {exc}")
+                continue
+            trimmed = blob[:info["body_offset"] + info["body_size"]]
+            log(f"  noyau stock: partition {part['index']} ({part['name']}), "
+                f"{len(trimmed)} octets, version noyau vboot {info['kernel_version']}")
+            new_blob = vboot.repack_blob(trimmed, kb, priv, CMDLINE.encode("ascii"))
+            log(f"  noyau re-signe (cles dev, flags 0): {len(new_blob)} octets, "
+                f"signatures verifiees")
+            return new_blob
+    raise SystemExit("erreur: aucun noyau stock valide trouve dans l'image de "
+                     f"recovery ({'; '.join(errors) or 'aucune partition kernel'})")
+
+
+def extract_rootfs(recovery_bin: Path, staging: Path) -> dict:
+    """Extract busybox + modules + firmware from the first working ROOT slot."""
+    errors = []
+    with open(recovery_bin, "rb") as f:
+        parts = gpt.read_partitions(f)
+        for part in parts:
+            if part["type_guid"] != gpt.TYPE_CHROMEOS_ROOTFS:
+                continue
+            base = part["first_lba"] * gpt.SECTOR
+            try:
+                fs = extfs.ExtFSReader(f, base=base,
+                                       max_bytes=part["sectors"] * gpt.SECTOR)
+                busybox = _read_busybox(fs)
+                kver = _pick_kver(fs)
+                if not busybox or not kver:
+                    raise extfs.ExtFSError("busybox/modules introuvables")
+                log(f"  racine recovery: partition {part['index']} "
+                    f"({part['name']}), noyau {kver}, busybox {len(busybox)} octets")
+                bin_dir = staging / "bin"
+                bin_dir.mkdir(parents=True, exist_ok=True)
+                (bin_dir / "busybox").write_bytes(busybox)
+                symlinks: dict = {}
+                mod_dst = staging / "lib" / "modules" / kver
+                sub = fs.extract_tree(f"/lib/modules/{kver}", mod_dst)
+                for rel, tgt in sub.items():
+                    symlinks[f"lib/modules/{kver}/{rel}"] = tgt
+                fw_dst = staging / "lib" / "firmware"
+                try:
+                    sub = fs.extract_tree("/lib/firmware", fw_dst)
+                    for rel, tgt in sub.items():
+                        symlinks[f"lib/firmware/{rel}"] = tgt
+                except extfs.ExtFSError as exc:
+                    log(f"[!] /lib/firmware non extrait ({exc}); "
+                        f"les modules reseau risquent de manquer du firmware.")
+                ko_count = sum(1 for _ in mod_dst.rglob("*.ko*"))
+                if ko_count < 10:
+                    raise extfs.ExtFSError(f"trop peu de modules extraits ({ko_count})")
+                log(f"  modules: {ko_count} fichiers .ko* extraits (noyau {kver})")
+                if not (mod_dst / "modules.dep").exists():
+                    raise extfs.ExtFSError("modules.dep manquant apres extraction")
+                return {"kver": kver, "symlinks": symlinks}
+            except Exception as exc:  # noqa: BLE001 - try next ROOT slot
+                errors.append(f"p{part['index']}: {exc}")
+                continue
+    raise SystemExit("erreur: aucun rootfs recovery exploitable "
+                     f"({'; '.join(errors) or 'aucune partition rootfs'})")
+
+
+def _read_busybox(fs: extfs.ExtFSReader) -> bytes:
+    mode, _size = fs.stat("/bin/busybox")
+    if (mode & extfs.S_IFMT) == extfs.S_IFLNK:
+        target = fs.readlink("/bin/busybox")
+        path = target if target.startswith("/") else "/bin/" + target
+        return fs.read_bytes(path)
+    return fs.read_bytes("/bin/busybox")
+
+
+def _pick_kver(fs: extfs.ExtFSReader) -> str:
+    kvers = []
+    for name, _ino, ftype in fs.listdir("/lib/modules"):
+        if ftype == 2:  # directory
+            try:
+                fs.stat(f"/lib/modules/{name}/modules.dep")
+                kvers.append(name)
+            except extfs.ExtFSError:
+                continue
+    if not kvers:
+        raise extfs.ExtFSError("aucun /lib/modules/*/modules.dep")
+    return sorted(kvers)[0]
+
+
+# ------------------------------------------------------------------ assembly
+
+
+def build_staging(staging: Path, symlinks: dict) -> dict:
+    for rel in ("proc", "sys", "dev", "run", "var/log", "etc", "sbin",
+                "usr/local/bin", "lib/modules", "lib/firmware", "bin"):
+        (staging / rel).mkdir(parents=True, exist_ok=True)
+    (staging / "sbin" / "init").write_text(INIT, encoding="utf-8", newline="\n")
+    (staging / "usr" / "local" / "bin" / "installer.sh").write_text(
+        INSTALLER_SH, encoding="utf-8", newline="\n")
+    merged = dict(symlinks)
+    for applet in BUSYBOX_APPLETS:
+        merged[f"bin/{applet}"] = "busybox"
+    modes = {"bin/busybox": 0o755, "sbin/init": 0o755,
+             "usr/local/bin/installer.sh": 0o755}
+    return {"symlinks": merged, "modes": modes}
+
+
+def assemble(staging: Path, plan: dict, work: Path, out_img: Path,
+             kernel_blob: bytes) -> None:
+    p2_path = work / "p2.img"
+    writer = extfs.Ext2Writer(staging, p2_path, symlinks_extra=plan["symlinks"],
+                              mode_overrides=plan["modes"],
+                              volume_label="INSTALLER")
+    blocks = writer.build()
+    log(f"  rootfs p2: {blocks} blocs de 4 Kio ({blocks * 4096} octets)")
+    p2_sectors = blocks * (extfs.BLOCK_SIZE // gpt.SECTOR)  # 4096-byte blocks -> 512-byte sectors
+    total = gpt.create_image(out_img, p2_sectors)
+    log(f"  image {out_img.name}: {total * gpt.SECTOR} octets "
+        f"({total * gpt.SECTOR // (1024*1024)} Mio), GPT ChromeOS")
+    with open(out_img, "r+b") as img, open(p2_path, "rb") as p2:
+        img.seek(gpt.KERNEL_BEGIN * gpt.SECTOR)
+        img.write(kernel_blob)
+        img.seek(gpt.ROOT_BEGIN * gpt.SECTOR)
+        shutil.copyfileobj(p2, img, length=8 * 1024 * 1024)
+        img.flush()
+    # verification: re-read the GPT and the kernel from inside the .img
+    with open(out_img, "rb") as f:
+        parts = gpt.read_partitions(f)
+        kern = [p for p in parts if p["name"] == "KERN-A"]
+        if not kern:
+            raise SystemExit("erreur: partition KERN-A absente de l'image produite")
+        f.seek(kern[0]["first_lba"] * gpt.SECTOR)
+        blob = f.read(min(kern[0]["sectors"] * gpt.SECTOR, 64 * 1024 * 1024))
+        vboot.parse_and_verify(blob)
+    digest = sha256_of(out_img)
+    log(f"  verification OK: noyau relu dans le .img, signatures valides")
+    log(f"  sha256({out_img.name}) = {digest}")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(
+        description="Construire cm1406-shell.img depuis l'image de restauration "
+                    "ChromeOS officielle (TARKIN). Voir README.md.")
+    ap.add_argument("--out", default="cm1406-shell.img",
+                    help="fichier .img a produire (defaut: ./cm1406-shell.img)")
+    ap.add_argument("--workdir", default=str(SCRIPT_DIR / "cm1406-work"),
+                    help="dossier de travail (telechargements, ~10 Go)")
+    ap.add_argument("--recovery", default="",
+                    help="image recovery .bin ou .zip deja telechargee")
+    ap.add_argument("--keep", action="store_true",
+                    help="garder l'image de recovery telechargee apres le build")
+    ap.add_argument("--force", action="store_true",
+                    help="ecraser --out s'il existe deja")
+    args = ap.parse_args(argv)
+
+    out_img = Path(args.out)
+    if str(out_img).startswith("/dev/"):
+        print("erreur: --out doit etre un fichier regulier, pas un peripherique")
+        return 2
+    if out_img.exists() and not args.force:
+        print(f"erreur: {out_img} existe deja (utilisez --force pour ecraser)")
+        return 2
+    work = Path(args.workdir)
+    work.mkdir(parents=True, exist_ok=True)
+    staging = work / "rootfs"
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+
+    log("== CM1406 .img builder (depuis ce PC) ==")
+    log("[1/5] cles dev publiques (upstream vboot)...")
+    keys_dir = ensure_devkeys(work)
+    log("[2/5] image de restauration ChromeOS TARKIN...")
+    recovery_bin = ensure_recovery(work, args.recovery)
+    log("[3/5] noyau stock extrait et re-signe (Python pur)...")
+    kernel_blob = find_stock_kernel(recovery_bin, keys_dir)
+    log("[4/5] extraction busybox + modules + firmware du rootfs recovery...")
+    extracted = extract_rootfs(recovery_bin, staging)
+    plan = build_staging(staging, extracted["symlinks"])
+    log("[5/5] assemblage du .img (ext2 pur Python + GPT)...")
+    assemble(staging, plan, work, out_img, kernel_blob)
+
+    if not args.keep and not args.recovery:
+        for name in ("recovery.bin", "recovery.zip"):
+            p = work / name
+            if p.exists():
+                log(f"  suppression de {p} ({p.stat().st_size} octets)")
+                p.unlink()
+    for name in ("p2.img",):
+        p = work / name
+        if p.exists():
+            p.unlink()
+    print()
+    print(f"[+] .img pret: {out_img}")
+    print("    Flashez-le sur une cle USB >= 8 Go (balenaEtcher, Rufus ou dd),")
+    print("    puis sur le CM1406: etape 0 (crossystem dev_boot_usb=1,")
+    print("    dev_boot_signed_only=0), extinction, cle branchee, Ctrl+U.")
+    print("    Un shell interactif doit demarrer (prompt cm1406:~#).")
+    print("    Journal de boot: partition INSTALLER, /var/log/installer-boot.log")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
