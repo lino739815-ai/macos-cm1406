@@ -6,9 +6,89 @@ CM14 (CM1406), MediaTek MT8189, carte `google,tarkin`.**
 > **État réel du projet, en une phrase : rien ne démarre.** Aucun noyau macOS n'a été
 > exécuté sur cette machine, par ce projet ni, à notre connaissance, par quiconque
 > publiquement. Ce dépôt contient une analyse, des outils de mesure et un payload de
-> diagnostic — pas un système d'exploitation.
-
+> diagnostic — pas un système d'exploitation. Le test de boot Linux minimaliste en cours
+est décrit juste ci-dessous ; l'étude macOS suit après.
 ---
+
+## Lancer le test de boot (phase de test en cours)
+
+> Le chantier actif n'est plus l'étude macOS ci-dessous : c'est **faire démarrer
+> un Linux minimaliste sur le CM1406, depuis une clé USB**, puis l'y installer
+> depuis le shell vt2. Tout se fait depuis les fichiers de ce dépôt — aucune
+> Release à télécharger. Statut : `[EXPÉRIMENTAL]` — la construction du `.img`
+> est vérifiée par tests et par CI ; le boot sur le matériel est ce que ce test
+> doit confirmer (ou infirmer).
+
+### 0. Prérequis
+
+- CM1406 en **mode développeur** (message « OS verification is OFF » au démarrage).
+- Une clé USB **≥ 8 Go** (elle sera effacée). N'utilisez jamais le disque interne.
+- Un PC avec Python 3 pour construire le `.img` (ou le CM1406 lui-même : méthode A
+  du protocole, plus longue).
+
+### 1. Activer le boot USB (une seule fois, à la main)
+
+Dans le shell développeur ChromeOS (Ctrl+Alt+T → `shell`) :
+
+```sh
+sudo crossystem dev_boot_signed_only=0
+sudo crossystem dev_boot_usb=1        # si la variable est inconnue : dev_boot_external=1
+crossystem dev_boot_usb dev_boot_signed_only   # doit afficher « 1 » puis « 0 »
+```
+
+Ces flags ne sont jamais réglés par nos scripts (règle du dépôt) : c'est vous
+qui les posez, explicitement.
+
+### 2. Construire le `.img`
+
+- **Windows** : double-clic sur `tools\windows\build.bat` → `cm1406-shell.img`.
+- **Linux/macOS** : `python3 tools/windows/build_img.py --out cm1406-shell.img`.
+
+Le build télécharge l'image de recovery officielle Google (board TARKIN, md5
+vérifié), re-signe le noyau stock en Python pur et assemble le `.img` (GPT :
+p1 = noyau signé, relu et vérifié dans l'image ; p2 = rootfs). Comptez ~10 Go
+d'espace libre la première fois. Détails : `tools/windows/README.md` ;
+protocole complet : `docs/PROTOCOLE_TEST_USB.md`.
+
+### 3. Flasher la clé
+
+Avec balenaEtcher ou Rufus, ou :
+
+```sh
+dd if=cm1406-shell.img of=/dev/sdX bs=4M status=progress   # sdX = votre clé, vérifiez avec lsblk
+```
+
+### 4. Boot de test
+
+Éteignez le CM1406, clé branchée, allumez, **Ctrl+U** à l'écran « OS verification
+is OFF ». Attendu : le noyau ChromeOS stock démarre et un shell interactif apparaît
+(prompt `cm1406:~#`, console et tty1 ; Ctrl+Alt+F2 = vt2, F3 = vt3). Essayez :
+`lsblk`, `df -h`, `dmesg`, `installer` (menu J1, fonctions stub), puis `reboot`
+ou `poweroff` pour quitter.
+
+### 5. Installer CM1406 Linux sur la clé (depuis vt2)
+
+Ctrl+Alt+F2, puis :
+
+```sh
+install-linux --dry-run   # aperçu du plan, rien n'est modifié
+install-linux             # installe ; confirmation en tapant INSTALLER
+```
+
+Le script suit la même procédure que `install.sh` de boot-nixos-on-cm1406 :
+préflight (carte, boot USB), choix du disque USB (clé de boot par défaut, une
+2e clé USB possible, disque interne toujours refusé), artefact système
+(`system.tar.gz` + sha256) copié et vérifié en RAM, GPT frais, formatage ext4,
+noyau copié et vérifié, dépaquetage, reboot proposé. Au boot suivant, la bannière
+annonce « CM1406 Linux (installe sur cette cle USB) » et le shell est déjà là.
+
+### 6. Si ça ne démarre pas
+
+- Journal de session : partition 2 de la clé, `/var/log/installer-boot.log`
+  (lisible en montant la partition INSTALLER sous ChromeOS).
+- Revérifiez l'étape 1 (flags), une clé ≥ 8 Go, et reconstruisez le `.img`.
+- Pour restaurer les flags après les tests :
+  `sudo crossystem dev_boot_usb=0 dev_boot_signed_only=1`.
 
 ## Résultat de l'étude
 
@@ -50,6 +130,8 @@ accéléré sur macOS ARM64. Ce qui reste utile et réversible : **mesurer la pl
 | `tools/handoff/boot_args.py` | encodeur `boot_args` **ARM64** conforme à `pexpert/arm64/boot.h` (testé) | `DEVELOPMENT` |
 | `tools/device-tree/fdt.py`, `dts_scan.py`, `extract_dtb.py` | parseur DTB, résumé JSON, extraction depuis une image | `DEVELOPMENT` |
 | `tools/hardware-info/collect.sh` | inventaire ChromeOS lecture seule, identifiants masqués | `DEVELOPMENT` |
+| `tools/installer/build-usb-on-device.sh` | construit le `.img` de test sur le CM1406 (noyau stock re-signé lu sur la machine) ; livrable toujours un `.img` | `DEVELOPMENT` |
+| `tools/windows/build.bat`, `tools/windows/build_img.py` | construisent le même `.img` depuis n'importe quel PC (Python pur ; recovery Google téléchargée au build, rien de constructeur dans le dépôt) | `DEVELOPMENT` |
 | `boot/architecture/stage0/` | payload de mesure : registres CPU, DT, journal, reset PSCI | `DEVELOPMENT` (compilé sur hôte via zig cc, jamais exécuté) |
 | `boot/`, `kernel/`, `graphics/`, `hardware/` | notes d'ingénierie par domaine | `RESEARCH` |
 
