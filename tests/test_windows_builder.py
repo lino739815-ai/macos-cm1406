@@ -27,6 +27,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -315,7 +316,7 @@ class TestTextsDrift(unittest.TestCase):
 
 
 class TestInstallLinuxStaging(unittest.TestCase):
-    """The vt2 install-linux script and its staged payload."""
+    """The vt2 install-linux script and its verified system tarball."""
 
     def _staging(self, tmp: str, busybox_mode: bool):
         staging = Path(tmp) / "rootfs"
@@ -329,40 +330,53 @@ class TestInstallLinuxStaging(unittest.TestCase):
         return staging, build_img.build_staging(
             staging, {"bin/sh": "dash"}, modes, False)
 
-    def test_script_marker_and_payload_busybox_mode(self) -> None:
+    def _tar_members(self, staging: Path):
+        tar_path = staging / "usr/local/share/cm1406/system.tar.gz"
+        self.assertTrue(tar_path.is_file())
+        sha_file = staging / "usr/local/share/cm1406/system.tar.gz.sha256"
+        digest = hashlib.sha256(tar_path.read_bytes()).hexdigest()
+        self.assertEqual(sha_file.read_text().split()[0], digest)
+        with tarfile.open(tar_path, "r:gz") as tf:
+            return {m.name: m for m in tf.getmembers()}
+
+    def test_script_marker_and_tarball_busybox_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             staging, plan = self._staging(tmp, busybox_mode=True)
             script = (staging / "usr/local/bin/install-linux.sh").read_text()
             self.assertEqual(script, _texts.INSTALL_LINUX)
             self.assertTrue((staging / "etc/cm1406-installer").is_file())
-            payload = staging / "usr/local/share/cm1406/system"
-            self.assertTrue((payload / "sbin/init").is_file())
-            self.assertTrue((payload / "bin/busybox").is_file())
-            self.assertTrue((payload / "usr/local/bin/install-linux.sh").is_file())
-            self.assertEqual(
-                plan["modes"]["usr/local/share/cm1406/system/bin/busybox"], 0o755)
-            self.assertEqual(
-                plan["symlinks"]["usr/local/share/cm1406/system/bin/cp"],
-                "busybox")
+            members = self._tar_members(staging)
+            self.assertIn("sbin/init", members)
+            self.assertIn("usr/local/bin/install-linux.sh", members)
+            self.assertIn("etc/cm1406-installer", members)
+            self.assertEqual(members["bin/busybox"].mode, 0o755)
+            self.assertTrue(members["bin/cp"].issym())
+            self.assertEqual(members["bin/cp"].linkname, "busybox")
+            self.assertEqual(plan["symlinks"]["bin/cp"], "busybox")
 
-    def test_payload_userland_mode_mirrors_links_and_modes(self) -> None:
+    def test_tarball_userland_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             staging, plan = self._staging(tmp, busybox_mode=False)
-            prefix = "usr/local/share/cm1406/system/"
-            self.assertEqual(plan["symlinks"][prefix + "bin/sh"], "dash")
+            members = self._tar_members(staging)
+            self.assertIn("bin/dash", members)
+            self.assertEqual(members["bin/dash"].mode, 0o755)
+            self.assertTrue(members["bin/sh"].issym())
+            self.assertEqual(members["bin/sh"].linkname, "dash")
             self.assertNotIn("bin/busybox", plan["symlinks"])
-            self.assertEqual(plan["modes"][prefix + "bin/cp"], 0o755)
-            self.assertEqual(plan["modes"][prefix + "sbin/init"], 0o755)
 
     def test_script_static_guards(self) -> None:
         text = _texts.INSTALL_LINUX
-        for needle in ("cm1406-installer", "cm1406-installed",
-                       "INSTALLER", "/proc/cmdline", "/proc/mounts",
-                       "size=1024m", "cm1406.installer=j1"):
+        for needle in ("cm1406-installer", "cm1406-installed", "INSTALLER",
+                       "/proc/cmdline", "/proc/mounts", "google,tarkin",
+                       "cm1406.installer=j1", "system.tar.gz", "sha256sum -c",
+                       "gzip -t", "cgpt", "pivot_root", "mkfs.ext4",
+                       "/sys/class/block/"):
             self.assertIn(needle, text)
-        for banned in ("of=/dev/", "mkfs", "mmcblk0", "dev_boot_signed_only",
+        for banned in ("of=/dev/", "mmcblk0", "dev_boot_signed_only",
                        "curl", "flashrom"):
             self.assertNotIn(banned, text)
+        # sha256 verification must precede any unpacking
+        self.assertLess(text.index("sha256sum -c"), text.index("tar xf -"))
 
     def test_script_posix_sh_syntax(self) -> None:
         sh = shutil.which("sh")
@@ -374,7 +388,6 @@ class TestInstallLinuxStaging(unittest.TestCase):
             proc = subprocess.run([sh, "-n", str(script)], capture_output=True,
                                   text=True, timeout=60, check=False)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-
 
 class TestBuildImgCli(unittest.TestCase):
     def run_builder(self, *args: str) -> subprocess.CompletedProcess:
@@ -429,6 +442,8 @@ class TestEndToEndSynthetic(unittest.TestCase):
             (root_staging / "lib" / "modules" / "6.6.0-test").mkdir(parents=True)
             (root_staging / "lib" / "firmware" / "mt7925").mkdir(parents=True)
             (root_staging / "bin" / "busybox.real").write_bytes(b"BUSYBOXBYTES" * 50)
+            (root_staging / "bin" / "cgpt").write_bytes(b"FAKECGPT" * 10)
+            (root_staging / "bin" / "mkfs.ext4").write_bytes(b"FAKEMKFS" * 10)
             (root_staging / "lib" / "modules" / "6.6.0-test" / "modules.dep").write_bytes(b"ko: dep\n")
             (root_staging / "lib" / "modules" / "6.6.0-test" / "x.ko").write_bytes(b"\x7fELFko")
             for i in range(12):

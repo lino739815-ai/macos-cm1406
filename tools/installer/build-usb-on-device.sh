@@ -518,31 +518,44 @@ CM1406_INIT_EOF
 
 cat > "$ROOTFS/usr/local/bin/install-linux.sh" <<'CM1406_INSTALL_LINUX_EOF'
 #!/bin/sh
-# install-linux — installe CM1406 Linux sur la cle USB de boot, lance depuis
-# le shell interactif (vt2). Flow inspire de install.sh (boot-nixos-on-cm1406) :
-# preflight strict, validation de la cible, confirmation explicite tapee,
-# copie du systeme, verification, sync. Cible unique : la partition racine
-# de la cle de boot (layout GPT inchange : le noyau deja signe demarre le
-# systeme installe au reboot). Aucune ecriture sur disque interne.
+# install-linux — installe CM1406 Linux (version minimaliste, pas NixOS)
+# depuis le shell interactif (vt2), exactement comme install.sh de
+# boot-nixos-on-cm1406 installe NixOS : preflight strict (carte, boot USB,
+# choix du disque USB), dry-run possible, confirmation tapee, artefact
+# systeme verifie (sha256 + lecture complete), GPT frais, formatage,
+# depaquetage, noyau copie et verifie (md5, vbutil si present), reboot.
+# Differences assumees : le systeme installe est le minimal CM1406 Linux
+# (dash + outils + libs, aucun gestionnaire de paquets), et la cible est
+# toujours un disque USB (regle absolue du depot : jamais le disque
+# interne, verifie via sysfs). Le noyau signe existant est copie tel quel :
+# meme layout GPT (p1 KERN-A, p2 racine), donc demarrage direct au reboot.
 set -eu
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 MARKER=/etc/cm1406-installer
 INSTALLED_MARKER=/etc/cm1406-installed
-PAYLOAD=/usr/local/share/cm1406/system
+PAYLOAD_TAR=/usr/local/share/cm1406/system.tar.gz
+PAYLOAD_SHA=/usr/local/share/cm1406/system.tar.gz.sha256
+DRY=0
+[ "${1:-}" = "--dry-run" ] && DRY=1
 
 log() { echo "[install-linux] $*"; }
 die() { echo "[install-linux] ERREUR: $*" >&2; exit 1; }
+plan() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; fi; }
 
-# --- preflight -------------------------------------------------------------
+# --- preflight (comme install.sh) -------------------------------------------
 case "$(id -u 2>/dev/null)" in 0|"") : ;; *) die "root requis (shell root de vt2)" ;; esac
 [ -f "$MARKER" ] || die "pas en mode installer (marqueur $MARKER absent) ; deja installe ?"
 [ ! -e "$INSTALLED_MARKER" ] || die "CM1406 Linux deja installe sur cette cle"
-[ -d "$PAYLOAD" ] || die "payload systeme absent ($PAYLOAD) : .img a reconstruire"
-[ -x "$PAYLOAD/sbin/init" ] || die "payload incomplet : $PAYLOAD/sbin/init absent"
-[ -x "$PAYLOAD/bin/sh" ] || die "payload incomplet : shell absent ($PAYLOAD/bin/sh)"
-for t in cp rm mkdir mount sync sed; do
+[ -f "$PAYLOAD_TAR" ] || die "artefact systeme absent ($PAYLOAD_TAR) : .img a reconstruire"
+[ -f "$PAYLOAD_SHA" ] || die "empreinte sha256 absente ($PAYLOAD_SHA)"
+for t in cp rm mkdir mount umount sync sed tar gzip sha256sum readlink; do
   command -v "$t" >/dev/null 2>&1 || die "outil requis absent du shell : $t"
 done
+COMPAT=$(cat /proc/device-tree/compatible 2>/dev/null | tr '\000' ' ' || true)
+case "$COMPAT" in
+  *google,tarkin*) : ;;
+  *) [ "${FORCE_BOARD:-}" = 1 ] || die "pas une carte google,tarkin (compatible: ${COMPAT:-illisible}) ; FORCE_BOARD=1 pour forcer" ;;
+esac
 case " $(cat /proc/cmdline 2>/dev/null) " in
   *" cm1406.installer=j1 "*) : ;;
   *) die "cmdline inattendue : pas le boot USB CM1406, refus (rien n'a ete modifie)" ;;
@@ -556,70 +569,214 @@ case "$ROOTDEV" in
   /dev/sd*|/dev/mmcblk*|/dev/nvme*) : ;;
   *) die "device racine inattendu : $ROOTDEV" ;;
 esac
-DISK=${ROOTDEV#/dev/}
-case "$DISK" in
-  sd*) DISK=$(printf '%s' "$DISK" | sed 's/[0-9]*$//') ;;
-  mmcblk*|nvme*) DISK=$(printf '%s' "$DISK" | sed 's/p[0-9]*$//') ;;
-esac
-if [ -e "/sys/class/block/$DISK" ]; then
-  LINK=$(readlink "/sys/class/block/$DISK" 2>/dev/null || true)
-  case "$LINK" in
-    *usb*) : ;;
-    *) die "disque racine $DISK pas sur USB (sysfs) : refus, regle du depot" ;;
+part_name() { # $1=disk $2=number -> partition device base name
+  case "$1" in
+    sd*) printf '%s%s' "$1" "$2" ;;
+    *) printf '%sp%s' "$1" "$2" ;;
   esac
+}
+strip_part() { # $1=partition base name -> disk base name
+  case "$1" in
+    sd*) printf '%s' "$1" | sed 's/[0-9]*$//' ;;
+    *) printf '%s' "$1" | sed 's/p[0-9]*$//' ;;
+  esac
+}
+DISK=$(strip_part "${ROOTDEV#/dev/}")
+[ "$ROOTDEV" = "/dev/$(part_name "$DISK" 2)" ] \
+  || die "racine inattendue ($ROOTDEV) : layout CM1406 attendu (p1 noyau, p2 racine)"
+is_usb_disk() { # $1=disk base name ; 0 si sysfs dit USB
+  LINK=$(readlink "/sys/class/block/$1" 2>/dev/null || true)
+  case "$LINK" in *usb*) return 0 ;; *) return 1 ;; esac
+}
+if [ -e "/sys/class/block/$DISK" ] && ! is_usb_disk "$DISK"; then
+  die "disque racine $DISK pas sur USB (sysfs) : refus, regle du depot"
 fi
 
+# --- choix de la cible : disques USB uniquement (comme install.sh) ----------
+log "disques USB detectes :"
+USB_LIST=""
+for b in /sys/class/block/*; do
+  d=${b#/sys/class/block/}
+  is_usb_disk "$d" || continue
+  case "$d" in sd*|mmcblk*|nvme*) : ;; *) continue ;; esac
+  [ -f "$b/size" ] || continue
+  sz=$(cat "$b/size" 2>/dev/null || echo 0)
+  mb=$(( sz * 512 / 1024 / 1024 ))
+  USB_LIST="$USB_LIST $d"
+  mark=""
+  [ "$d" = "$DISK" ] && mark=" <- cle de boot (defaut)"
+  log "  $d (~$mb Mio)$mark"
+done
+[ -n "$USB_LIST" ] || die "aucun disque USB detecte"
+plan "cible par defaut : $DISK (cle de boot) ; un autre disque USB peut etre choisi"
+TARGET_DISK=$DISK
+if [ "$DRY" = 0 ]; then
+  printf "Cible [%s] (entree = defaut) : " "$DISK"
+  read -r choice || choice=""
+  if [ -n "$choice" ]; then
+    choice=${choice#/dev/}
+    case "$choice" in
+      *[!a-z0-9]*) die "nom de disque invalide : $choice" ;;
+    esac
+    is_usb_disk "$choice" || die "$choice n'est pas un disque USB (sysfs) : refus"
+    TARGET_DISK=$choice
+  fi
+fi
+TOTAL_SECTORS=$(cat "/sys/class/block/$TARGET_DISK/size" 2>/dev/null || echo 0)
+P1_START=8192
+P1_SECTORS=131072
+P2_START=139264
+P2_SECTORS=$(( TOTAL_SECTORS - P2_START - 2048 ))
+[ "$P2_SECTORS" -gt 262144 ] || die "cible $TARGET_DISK trop petite ($TOTAL_SECTORS secteurs)"
+if [ "$TARGET_DISK" = "$DISK" ]; then
+  command -v pivot_root >/dev/null 2>&1 \
+    || die "pivot_root requis pour installer sur la cle de boot elle-meme"
+fi
+
+# --- plan / confirmation ------------------------------------------------------
 cat <<EOF2
 ================================================================
- CM1406 Linux — installation sur la cle USB de boot
- Cible : $ROOTDEV (partition racine actuelle, disque $DISK)
- Effet : le contenu installateur est remplace par le systeme
-         CM1406 Linux installe ; au reboot, meme noyau signe,
-         meme layout GPT, shell au prompt cm1406:~#.
-         Aucun autre disque n'est touche.
+ CM1406 Linux — installation (minimal, pas NixOS)
+ Cible : /dev/$TARGET_DISK (USB) — GPT frais :
+   p1 KERN-A 64 Mio @ secteur $P1_START (noyau signe copie + verifie)
+   p2 ROOT   @ secteur $P2_START ($P2_SECTORS secteurs, ext4)
+ Artefact : system.tar.gz verifie (sha256 + lecture complete)
+ Le disque interne n'est jamais touche.
 ================================================================
 EOF2
-printf "Tapez INSTALLER (exactement) pour continuer : "
+if [ "$DRY" = 1 ]; then
+  plan "verification sha256 de l'artefact, extraction des outils en RAM"
+  plan "sauvegarde du noyau p1, pivot_root si cible = cle de boot"
+  plan "cgpt create + p1 kernel + p2 rootfs sur /dev/$TARGET_DISK"
+  plan "formatage ext4 p2, copie noyau + md5 (+vbutil si present)"
+  plan "depaquetage system.tar.gz sur p2, marqueurs, verification, sync"
+  log "dry-run termine : rien n'a ete modifie."
+  exit 0
+fi
+printf "Tapez INSTALLER (exactement) pour installer sur /dev/%s : " "$TARGET_DISK"
 read -r answer || die "lecture de la confirmation impossible"
 [ "$answer" = "INSTALLER" ] || die "confirmation non recue : abandon, rien n'a ete modifie"
 
-# --- payload en RAM (tmpfs), outils ensuite utilises depuis la RAM ---------
+# --- artefact en RAM : verification sha256 AVANT toute ecriture -------------
 WORK=/run/cm1406-install
 mkdir -p "$WORK"
 mount -t tmpfs -o size=1024m tmpfs "$WORK" 2>/dev/null \
   || die "tmpfs $WORK impossible (RAM insuffisante ?)"
-log "copie du payload vers la RAM ($WORK/system)..."
-cp -a "$PAYLOAD" "$WORK/system" || die "copie du payload echouee"
-SYS="$WORK/system"
-for t in cp rm mkdir sync; do
-  [ -x "$SYS/bin/$t" ] || die "outil manquant dans le payload : $t"
+cp "$PAYLOAD_TAR" "$WORK/system.tar.gz" || die "copie de l'artefact echouee"
+cp "$PAYLOAD_SHA" "$WORK/system.tar.gz.sha256" || die "copie de l'empreinte echouee"
+log "verification sha256..."
+(cd "$WORK" && sha256sum -c system.tar.gz.sha256 >/dev/null) \
+  || die "sha256 de l'artefact invalide : refus (rien n'a ete modifie)"
+log "extraction des outils du payload en RAM..."
+mkdir -p "$WORK/payload"
+gzip -dc "$WORK/system.tar.gz" | tar xf - -C "$WORK/payload" \
+  || die "extraction des outils echouee"
+TOOLS="$WORK/payload"
+for t in cgpt; do
+  [ -x "$TOOLS/bin/$t" ] || die "outil d'installation absent du payload : $t"
 done
-export PATH="$SYS/bin:/bin:/sbin:/usr/bin:/usr/sbin"
-CP="$SYS/bin/cp"
-RM="$SYS/bin/rm"
+if [ ! -x "$TOOLS/bin/mkfs.ext4" ] && [ ! -x "$TOOLS/sbin/mkfs.ext4" ]; then
+  die "mkfs.ext4 absent du payload : reconstruction du .img requise"
+fi
+[ -x "$TOOLS/bin/mkfs.ext4" ] || TOOLS_MKFS="$TOOLS/sbin/mkfs.ext4"
+TOOLS_MKFS=${TOOLS_MKFS:-"$TOOLS/bin/mkfs.ext4"}
 
-# --- installation : overlay du payload sur la racine ------------------------
-# Les binaires en cours d'execution sont retires avant copie : unlink est
-# sans danger (l'inode reste ouvert jusqu'a la sortie du processus).
-for d in bin sbin lib usr etc var; do
-  [ -d "$SYS/$d" ] || continue
-  log "installation de /$d ..."
-  $RM -rf "/$d"
-  $CP -a "$SYS/$d" "/$d" || die "copie de /$d echouee"
-done
-mkdir -p /proc /sys /dev /run /var/log 2>/dev/null || true
-# Bascule installer -> installe APRES l'overlay (le payload contient encore
-# le marqueur installer fige au moment du build).
-$RM -f "$MARKER"
-printf 'installed\n' > "$INSTALLED_MARKER"
+# Sauvegarde du noyau signe (partition p1 de la cle de boot) AVANT tout
+# repartitionnement — copie en RAM, indispensable si cible = cle de boot.
+BOOTP1=/dev/$(part_name "$DISK" 1)
+log "sauvegarde du noyau ($BOOTP1 -> RAM)..."
+dd if="$BOOTP1" of="$WORK/kernel.bin" bs=4M count=16 \
+  || die "sauvegarde du noyau echouee"
+[ -s "$WORK/kernel.bin" ] || die "sauvegarde du noyau vide"
 
-# --- verification -----------------------------------------------------------
-[ -x /sbin/init ] || die "verification echouee : /sbin/init absent apres copie"
-[ -x /bin/sh ] || die "verification echouee : /bin/sh absent apres copie"
-[ -f "$INSTALLED_MARKER" ] || die "verification echouee : marqueur installe absent"
-[ ! -e "$MARKER" ] || die "verification echouee : marqueur installer encore present"
+# --- pivot_root si la cible est la cle de boot elle-meme ----------------------
+# Apres pivot, l'ancienne racine est sous /oldroot : on y recupere artefact
+# et noyau copies en RAM, puis on la demonte (lazy) pour liberer la cle.
+if [ "$TARGET_DISK" = "$DISK" ]; then
+  log "pivot_root vers le payload en RAM (libere la cle de boot)..."
+  mkdir -p "$TOOLS/oldroot"
+  cd "$TOOLS"
+  pivot_root . oldroot || die "pivot_root echoue"
+  cd /
+  mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+  mount -t proc proc /proc 2>/dev/null || true
+  mount -t sysfs sysfs /sys 2>/dev/null || true
+  cp "/oldroot$WORK/system.tar.gz" /run/system.tar.gz || die "recuperation artefact apres pivot echouee"
+  cp "/oldroot$WORK/system.tar.gz.sha256" /run/system.tar.gz.sha256 || die "recuperation empreinte apres pivot echouee"
+  cp "/oldroot$WORK/kernel.bin" /run/kernel.bin || die "recuperation noyau apres pivot echouee"
+  umount -l /oldroot 2>/dev/null || umount /oldroot \
+    || die "demontage de l'ancienne racine impossible (rebooter l'installateur et brancher une 2e cle USB)"
+  WORK=/run
+  TOOLS=""
+  export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+fi
+
+# --- GPT frais sur la cible (meme layout que les images du projet) ----------
+TARGETDEV=/dev/$TARGET_DISK
+CGPT="$TOOLS/bin/cgpt"
+[ -n "$TOOLS" ] || CGPT=/bin/cgpt
+log "cgpt : nouveau GPT sur $TARGETDEV..."
+"$CGPT" create "$TARGETDEV" || die "cgpt create echoue"
+"$CGPT" add -i 1 -t fe3a2a5d-4f32-41a7-b725-accc3285a309 -b "$P1_START" -s "$P1_SECTORS" -l KERN-A "$TARGETDEV" || die "cgpt add p1 echoue"
+"$CGPT" add -i 2 -t 3cb8e202-3b7e-47dd-8a3c-7ff2a13cfcec -b "$P2_START" -s "$P2_SECTORS" -l ROOT "$TARGETDEV" || die "cgpt add p2 echoue"
 sync
-log "CM1406 Linux installe sur $ROOTDEV (verification OK)."
+sleep 1
+
+ensure_node() { # $1 = partition base name ; cree le noeud /dev depuis sysfs si besoin
+  [ -b "/dev/$1" ] && return 0
+  sleep 1
+  [ -b "/dev/$1" ] && return 0
+  dv=$(cat "/sys/class/block/$1/dev" 2>/dev/null) || return 1
+  mknod "/dev/$1" b "${dv%:*}" "${dv#*:}" 2>/dev/null || return 1
+  [ -b "/dev/$1" ]
+}
+P1NAME=$(part_name "$TARGET_DISK" 1)
+P2NAME=$(part_name "$TARGET_DISK" 2)
+ensure_node "$P1NAME" || die "partition $P1NAME introuvable apres cgpt (rebranchez la cle)"
+ensure_node "$P2NAME" || die "partition $P2NAME introuvable apres cgpt (rebranchez la cle)"
+MKFS_BIN="$TOOLS_MKFS"
+[ -n "$TOOLS" ] || MKFS_BIN=/bin/mkfs.ext4
+[ -x "$MKFS_BIN" ] || MKFS_BIN=/sbin/mkfs.ext4
+
+# --- formatage p2, noyau copie + verifie --------------------------------------
+log "formatage ext4 de /dev/$P2NAME..."
+"$MKFS_BIN" -F -L ROOT "/dev/$P2NAME" >/dev/null || die "formatage echoue"
+if [ -x "$TOOLS/bin/vbutil_kernel" ] || [ -x /bin/vbutil_kernel ]; then
+  VBUTIL=/bin/vbutil_kernel
+  [ -n "$TOOLS" ] && VBUTIL="$TOOLS/bin/vbutil_kernel"
+  "$VBUTIL" --verify "$WORK/kernel.bin" >/dev/null 2>&1 \
+    || die "le noyau sauvegarde ne verifie pas (vbutil_kernel --verify)"
+  log "noyau verifie (vbutil_kernel)."
+fi
+log "copie du noyau vers /dev/$P1NAME..."
+dd if="$WORK/kernel.bin" of="/dev/$P1NAME" bs=4M conv=notrunc \
+  || die "copie du noyau echouee"
+if command -v md5sum >/dev/null 2>&1; then
+  dd if="/dev/$P1NAME" of="$WORK/readback.bin" bs=4M count=16 \
+    || die "relecture du noyau echouee"
+  H1=$(md5sum "$WORK/kernel.bin" | sed 's/ .*//')
+  H2=$(md5sum "$WORK/readback.bin" | sed 's/ .*//')
+  [ "$H1" = "$H2" ] || die "noyau relu differend (md5) : copie non fiable"
+  log "noyau relu et verifie (md5)."
+fi
+
+# --- installation du systeme sur p2 --------------------------------------------
+log "lecture complete de l'artefact (gzip -t)..."
+gzip -t "$WORK/system.tar.gz" || die "artefact illisible jusqu'au bout (gzip -t)"
+mkdir -p "$WORK/target"
+mount -t ext4 "/dev/$P2NAME" "$WORK/target" || die "montage de la cible echoue"
+log "depaquetage du systeme sur /dev/$P2NAME..."
+gzip -dc "$WORK/system.tar.gz" | tar xf - -C "$WORK/target" \
+  || die "depaquetage echoue"
+rm -f "$WORK/target$MARKER"
+printf 'installed\n' > "$WORK/target$INSTALLED_MARKER"
+[ -x "$WORK/target/sbin/init" ] || die "verification echouee : /sbin/init absent apres installation"
+[ -x "$WORK/target/bin/sh" ] || die "verification echouee : /bin/sh absent apres installation"
+[ -f "$WORK/target$INSTALLED_MARKER" ] || die "verification echouee : marqueur installe absent"
+[ ! -e "$WORK/target$MARKER" ] || die "verification echouee : marqueur installer encore present"
+umount "$WORK/target" || die "demontage cible echoue"
+sync
+log "CM1406 Linux installe sur /dev/$TARGET_DISK (verification OK)."
 printf "Redemarrer maintenant ? [o/N] : "
 read -r rb || rb=N
 case "$rb" in
@@ -628,7 +785,7 @@ case "$rb" in
     if command -v reboot >/dev/null 2>&1; then reboot; fi
     log "commande reboot introuvable ou retour immediat : tapez reboot"
     ;;
-  *) log "Termine. Relancez 'reboot' quand vous voulez demarrer le systeme installe." ;;
+  *) log "Termine. Pensez a retirer la cle d'installation si la cible est une 2e cle." ;;
 esac
 CM1406_INSTALL_LINUX_EOF
 printf 'installer\n' > "$ROOTFS/etc/cm1406-installer"
@@ -639,7 +796,7 @@ install -m 755 "$BUSYBOX" "$ROOTFS/bin/busybox"
 for a in sh mount umount modprobe insmod rmmod lsmod depmod gzip zcat sleep clear tee \
          find ls cat mkdir mknod stty dmesg grep sed awk head tail df lsblk blkid \
          mountpoint poweroff reboot halt cp mv rm sync dd tar env hostname uname id \
-         date ln touch chmod readlink; do
+         date ln touch chmod readlink md5sum sha256sum pivot_root; do
   ln -sf busybox "$ROOTFS/bin/$a" 2>/dev/null || true
 done
 # Real kmod multicall when the host provides it (ChromeOS does): proper
@@ -666,6 +823,27 @@ copy_libs() {
 }
 copy_libs "$BUSYBOX"
 [ -n "$KMOD_SRC" ] && [ -f "$ROOTFS/bin/kmod" ] && copy_libs "$ROOTFS/bin/kmod"
+# cgpt / mkfs.ext4 / vbutil_kernel for the on-target installer (install-linux):
+# real binaries from the host ChromeOS when present.
+for t in cgpt vbutil_kernel; do
+  if [ -f "/usr/bin/$t" ]; then
+    install -m 755 "/usr/bin/$t" "$ROOTFS/bin/$t"
+    copy_libs "$ROOTFS/bin/$t"
+    echo "   $t copied for the on-target installer."
+  else
+    warn "$t not found on host: install-linux will refuse without it."
+  fi
+done
+MKFS_SRC=""
+command -v mkfs.ext4 >/dev/null 2>&1 && MKFS_SRC="$(command -v mkfs.ext4)"
+[ -z "$MKFS_SRC" ] && command -v mke2fs >/dev/null 2>&1 && MKFS_SRC="$(command -v mke2fs)"
+if [ -n "$MKFS_SRC" ]; then
+  install -m 755 "$MKFS_SRC" "$ROOTFS/bin/mkfs.ext4"
+  copy_libs "$ROOTFS/bin/mkfs.ext4"
+  echo "   mkfs.ext4 copied for the on-target installer."
+else
+  warn "mkfs.ext4/mke2fs not found on host: install-linux will refuse without it."
+fi
 
 echo "== Copying ChromeOS kernel modules ($KVER) and firmware..."
 cp -a "/lib/modules/$KVER" "$ROOTFS/lib/modules/"
@@ -694,11 +872,12 @@ find "$ROOTFS/lib/firmware" -type f -name '*.zst' -exec zstd -dfq --rm {} + 2>/d
 [ -e "$ROOTFS/dev/tty0" ] || mknod -m 666 "$ROOTFS/dev/tty0" c 4 0 2>/dev/null || true
 sync
 
-echo "== Snapshotting the installed-system payload (usr/local/share/cm1406/system)..."
-mkdir -p "$ROOTFS/usr/local/share/cm1406/system"
-(cd "$ROOTFS" && tar cf - --exclude='./usr/local/share' .) \
-  | (cd "$ROOTFS/usr/local/share/cm1406/system" && tar xf -) \
-  || die "payload snapshot failed."
+echo "== Building the installed-system artifact (system.tar.gz + sha256)..."
+mkdir -p "$ROOTFS/usr/local/share/cm1406"
+(cd "$ROOTFS" && tar czf "$ROOTFS/usr/local/share/cm1406/system.tar.gz" \
+   --exclude='./usr/local/share' .) || die "system tarball build failed."
+(cd "$ROOTFS/usr/local/share/cm1406" && sha256sum system.tar.gz > system.tar.gz.sha256) \
+  || die "system tarball sha256 failed."
 sync
 
 echo "== Building the partition-2 filesystem image (regular file)..."

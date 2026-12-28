@@ -16,7 +16,11 @@ ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN = [
     (re.compile(r"\bflashrom\b"), "flashes SPI firmware"),
     (re.compile(r"\bdd\b[^\n]*of=/dev/"), "dd to a block device"),
-    (re.compile(r"\bmkfs(\.|\s)"), "formats a filesystem"),
+    # Invocation only: copying the mkfs.ext4 binary *file* for the on-target
+    # installer (install -m 755 .../mkfs.ext4, command -v mkfs.ext4) is not
+    # formatting; running it as a command in host bash is.
+    (re.compile(r"(^|[;\n|&]\s*)(?:sudo\s+)?mkfs(\.ext[234])?\s"),
+     "invokes a filesystem formatter in host bash"),
     (re.compile(r"\bcros_install\b|\bchromeos-install\b"), "reinstalls ChromeOS"),
     (re.compile(r"\bcurl\b[^\n|]*\|\s*(ba)?sh"), "pipes a download into a shell"),
     (re.compile(r"dev_boot_signed_only\s*=\s*0"), "automatically weakens verified boot"),
@@ -47,12 +51,57 @@ class ShellSafetyTests(unittest.TestCase):
     def test_no_forbidden_pattern(self) -> None:
         for script in shell_scripts():
             text = script.read_text(encoding="utf-8")
+            # The install-linux heredoc is a TARGET-side script (runs in the
+            # booted installer shell, formats only the confirmed external
+            # USB with cgpt/mkfs). It is stripped here and covered by the
+            # dedicated guards in TestInstallLinuxScriptGuards below; the
+            # host builder outside the heredoc is scanned in full.
+            text = re.sub(
+                r"<<'CM1406_INSTALL_LINUX_EOF'\n.*?\nCM1406_INSTALL_LINUX_EOF$",
+                "<<'CM1406_INSTALL_LINUX_EOF'\n<target script: see guards>\n"
+                "CM1406_INSTALL_LINUX_EOF",
+                text, flags=re.S | re.M)
             for pattern, why in FORBIDDEN:
                 with self.subTest(script=str(script.relative_to(ROOT)), pattern=pattern.pattern):
                     self.assertIsNone(
                         pattern.search(text),
                         f"{script.name} contains a forbidden pattern ({why})",
                     )
+
+
+class TestInstallLinuxScriptGuards(unittest.TestCase):
+    """The on-target installer (vt2) may format ONLY the confirmed
+    external USB: every destructive step is gated by typed
+    confirmation, board/cmdline checks and a sysfs USB check."""
+
+    def setUp(self) -> None:
+        src = (ROOT / "tools" / "installer" / "build-usb-on-device.sh").read_text(
+            encoding="utf-8")
+        m = re.search(r"<<'CM1406_INSTALL_LINUX_EOF'\n(.*?)\nCM1406_INSTALL_LINUX_EOF$",
+                      src, re.S | re.M)
+        self.assertIsNotNone(m, "install-linux heredoc missing")
+        self.text = m.group(1)  # type: ignore[union-attr]
+
+    def test_confirmation_before_destructive_steps(self) -> None:
+        confirm = self.text.index("Tapez INSTALLER")
+        self.assertLess(confirm, self.text.index('"$CGPT" create'))
+        self.assertLess(confirm, self.text.index('"$MKFS_BIN" -F'))
+        self.assertLess(confirm, self.text.index('tar xf - -C "$WORK/target"'))
+
+    def test_preflight_checks_present(self) -> None:
+        for needle in ("google,tarkin", "cm1406.installer=j1",
+                       "/sys/class/block/", "*usb*", "/proc/mounts",
+                       "cm1406-installer", "sha256sum -c", "gzip -t",
+                       "pivot_root"):
+            self.assertIn(needle, self.text)
+
+    def test_no_literal_device_writes(self) -> None:
+        for banned in ("of=/dev/", "/dev/mmcblk0", "dev_boot_signed_only=0",
+                       "flashrom", "cros_install"):
+            self.assertNotIn(banned, self.text)
+        # formatting/writing only ever targets variable-derived devices
+        self.assertIn('"/dev/$P2NAME"', self.text)
+        self.assertIn('of="/dev/$P1NAME"', self.text)
 
 
 class CollectorTests(unittest.TestCase):
