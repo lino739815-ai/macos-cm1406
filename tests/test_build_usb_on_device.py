@@ -61,6 +61,15 @@ class TestBuilderStatic(unittest.TestCase):
         self.assertIn('cgpt create "$IMAGE_PATH"', self.src)
         self.assertIn('of="$IMAGE_PATH"', self.src)
 
+    def test_install_linux_script_and_payload(self) -> None:
+        # vt2 install-linux: heredoc script, installer marker, payload snapshot
+        self.assertIn("CM1406_INSTALL_LINUX_EOF", self.src)
+        self.assertIn('"$ROOTFS/usr/local/bin/install-linux.sh"', self.src)
+        self.assertIn('"$ROOTFS/etc/cm1406-installer"', self.src)
+        self.assertIn("usr/local/share/cm1406/system", self.src)
+        self.assertIn("tar cf -", self.src)
+        self.assertIn("alias install-linux=", self.src)
+
     def test_crossystem_flags_are_read_only(self) -> None:
         # Repo safety rule: no script may weaken verified boot automatically.
         # The builder only READS the flags (readback) and prints the manual

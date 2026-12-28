@@ -130,7 +130,12 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
   hôte (noyau relu et re-vérifié dans le `.img`) ; le boot sur le CM1406 réel
   reste `[EXPÉRIMENTAL]` tant qu'il n'est pas confirmé. Le rootfs démarre sur
   un shell interactif (`cm1406:~#`) : les
-  modules stock y sont chargés via le vrai kmod copié par le builder (depmod au
+  Depuis le shell vt2, `install-linux` installe ce système Linux sur la clé
+  USB elle-même (payload embarqué copié en RAM puis overlay de la racine,
+  marqueur `/etc/cm1406-installed`, vérification) — même noyau signé, même
+  layout GPT ; statut `[EXPÉRIMENTAL]` (script + tests côté hôte, boot du
+  système installé non encore confirmé sur le matériel). Les modules stock y
+  sont chargés via le vrai kmod copié par le builder (depmod au
   build, comme le service `tarkin-modules` de NixOS décompresse + `depmod -a` au
   boot) — c'est la condition pour avoir écran (fbcon) et clavier ; l'installation
   s'automatisera ensuite par scripts lancés depuis ce shell, et l'écran menu J1

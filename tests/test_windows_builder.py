@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -310,6 +311,69 @@ class TestTextsDrift(unittest.TestCase):
 
         self.assertEqual(_texts.INIT, extract("CM1406_INIT_EOF"))
         self.assertEqual(_texts.INSTALLER_SH, extract("CM1406_INSTALLER_UI_EOF"))
+        self.assertEqual(_texts.INSTALL_LINUX, extract("CM1406_INSTALL_LINUX_EOF"))
+
+
+class TestInstallLinuxStaging(unittest.TestCase):
+    """The vt2 install-linux script and its staged payload."""
+
+    def _staging(self, tmp: str, busybox_mode: bool):
+        staging = Path(tmp) / "rootfs"
+        (staging / "bin").mkdir(parents=True)
+        if busybox_mode:
+            (staging / "bin" / "busybox").write_bytes(b"\x7fELF-fake-busybox")
+            return staging, build_img.build_staging(staging, {}, None, True)
+        (staging / "bin" / "dash").write_bytes(b"\x7fELF-fake-dash")
+        (staging / "bin" / "cp").write_bytes(b"\x7fELF-fake-cp")
+        modes = {"bin/dash": 0o755, "bin/cp": 0o755}
+        return staging, build_img.build_staging(
+            staging, {"bin/sh": "dash"}, modes, False)
+
+    def test_script_marker_and_payload_busybox_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            staging, plan = self._staging(tmp, busybox_mode=True)
+            script = (staging / "usr/local/bin/install-linux.sh").read_text()
+            self.assertEqual(script, _texts.INSTALL_LINUX)
+            self.assertTrue((staging / "etc/cm1406-installer").is_file())
+            payload = staging / "usr/local/share/cm1406/system"
+            self.assertTrue((payload / "sbin/init").is_file())
+            self.assertTrue((payload / "bin/busybox").is_file())
+            self.assertTrue((payload / "usr/local/bin/install-linux.sh").is_file())
+            self.assertEqual(
+                plan["modes"]["usr/local/share/cm1406/system/bin/busybox"], 0o755)
+            self.assertEqual(
+                plan["symlinks"]["usr/local/share/cm1406/system/bin/cp"],
+                "busybox")
+
+    def test_payload_userland_mode_mirrors_links_and_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            staging, plan = self._staging(tmp, busybox_mode=False)
+            prefix = "usr/local/share/cm1406/system/"
+            self.assertEqual(plan["symlinks"][prefix + "bin/sh"], "dash")
+            self.assertNotIn("bin/busybox", plan["symlinks"])
+            self.assertEqual(plan["modes"][prefix + "bin/cp"], 0o755)
+            self.assertEqual(plan["modes"][prefix + "sbin/init"], 0o755)
+
+    def test_script_static_guards(self) -> None:
+        text = _texts.INSTALL_LINUX
+        for needle in ("cm1406-installer", "cm1406-installed",
+                       "INSTALLER", "/proc/cmdline", "/proc/mounts",
+                       "size=1024m", "cm1406.installer=j1"):
+            self.assertIn(needle, text)
+        for banned in ("of=/dev/", "mkfs", "mmcblk0", "dev_boot_signed_only",
+                       "curl", "flashrom"):
+            self.assertNotIn(banned, text)
+
+    def test_script_posix_sh_syntax(self) -> None:
+        sh = shutil.which("sh")
+        if not sh:
+            self.skipTest("no sh available")
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "install-linux.sh"
+            script.write_text(_texts.INSTALL_LINUX)
+            proc = subprocess.run([sh, "-n", str(script)], capture_output=True,
+                                  text=True, timeout=60, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 class TestBuildImgCli(unittest.TestCase):
