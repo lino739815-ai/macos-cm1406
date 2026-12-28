@@ -231,10 +231,10 @@ def build_handmade_ext4(path: Path) -> None:
     struct.pack_into("<I", img, sb + 24, 2)          # log block size (4096)
     struct.pack_into("<I", img, sb + 32, 32768)      # blocks_per_group
     struct.pack_into("<I", img, sb + 40, 16)         # inodes_per_group
-    struct.pack_into("<H", img, sb + 48, 0xEF53)     # magic
-    struct.pack_into("<I", img, sb + 68, 1)          # rev dynamic
-    struct.pack_into("<H", img, sb + 80, 128)        # inode_size
-    struct.pack_into("<I", img, sb + 88, 0x40)       # incompat: EXTENTS
+    struct.pack_into("<H", img, sb + 56, 0xEF53)     # s_magic
+    struct.pack_into("<I", img, sb + 76, 1)          # rev_level dynamic
+    struct.pack_into("<H", img, sb + 88, 128)       # s_inode_size
+    struct.pack_into("<I", img, sb + 96, 0x40)       # s_feature_incompat: EXTENTS
     # group descriptor (block 1): bb=2, ib=3, itable=4
     struct.pack_into("<III", img, bs, 2, 3, 4)
     itable = 4 * bs
@@ -461,10 +461,10 @@ def build_merged_usr_ext4(path: Path) -> None:
     struct.pack_into("<I", img, sb + 24, 2)
     struct.pack_into("<I", img, sb + 32, 32768)
     struct.pack_into("<I", img, sb + 40, 16)
-    struct.pack_into("<H", img, sb + 48, 0xEF53)
-    struct.pack_into("<I", img, sb + 68, 1)
-    struct.pack_into("<H", img, sb + 80, 128)
-    struct.pack_into("<I", img, sb + 88, 0x40)
+    struct.pack_into("<H", img, sb + 56, 0xEF53)
+    struct.pack_into("<I", img, sb + 76, 1)
+    struct.pack_into("<H", img, sb + 88, 128)
+    struct.pack_into("<I", img, sb + 96, 0x40)
     struct.pack_into("<III", img, bs, 2, 3, 4)
     itable = 4 * bs
 
