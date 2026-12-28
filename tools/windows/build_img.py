@@ -345,6 +345,34 @@ def _dump_probe(recovery_bin: Path, parts) -> None:
                 hits.append(off)
                 start = off + 1
             log(f"diag p{part['index']}: EF53 hits in first 256MiB: {hits}")
+            if part["type_guid"] == gpt.TYPE_CHROMEOS_ROOTFS:
+                import struct as _st
+                sb = head[1024:2048]
+                if len(sb) >= 256:
+                    fields = {
+                        "inodes@0": _st.unpack_from("<I", sb, 0)[0],
+                        "blocks_lo@4": _st.unpack_from("<I", sb, 4)[0],
+                        "first_data@20": _st.unpack_from("<I", sb, 20)[0],
+                        "log_bs@24": _st.unpack_from("<I", sb, 24)[0],
+                        "bpg@32": _st.unpack_from("<I", sb, 32)[0],
+                        "ipg@40": _st.unpack_from("<I", sb, 40)[0],
+                        "magic@48": hex(_st.unpack_from("<H", sb, 48)[0]),
+                        "magic@56": hex(_st.unpack_from("<H", sb, 56)[0]),
+                        "rev@68": _st.unpack_from("<I", sb, 68)[0],
+                        "inode_size@80": _st.unpack_from("<H", sb, 80)[0],
+                        "compat@84": hex(_st.unpack_from("<I", sb, 84)[0]),
+                        "incompat@88": hex(_st.unpack_from("<I", sb, 88)[0]),
+                        "ro_compat@92": hex(_st.unpack_from("<I", sb, 92)[0]),
+                        "desc_size@254": _st.unpack_from("<H", sb, 254)[0],
+                    }
+                    log(f"diag p{part['index']} sb@1024 fields: {fields}")
+                for cand in (0, 8):
+                    try:
+                        fs_try = extfs.ExtFSReader(f, base=base + cand)
+                        log(f"diag p{part['index']}: init at +{cand} OK "
+                            f"(bs={fs_try.block_size}, blocks={fs_try.blocks_count})")
+                    except Exception as exc:  # noqa: BLE001
+                        log(f"diag p{part['index']}: init at +{cand} FAILED: {exc}")
 
 
 def _read_busybox(fs: extfs.ExtFSReader) -> bytes:
