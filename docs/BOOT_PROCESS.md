@@ -83,8 +83,9 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
   C'est **la** question à trancher en premier (verrou « acceptation du payload »).
 * Alternative si refus : rester sur un FIT conforme (noyau Linux minimal) qui **chaîne** sur le
   payload — approche plus lourde, à n'envisager qu'en cas d'échec.
-* Outils : `futility`/`vboot_reference` (ChromeOS) pour l'enveloppe ; construction du FIT à écrire
-  (`boot/` — statut `NOT STARTED`).
+* Outils : `futility`/`vboot_reference` (ChromeOS) pour l'enveloppe ; construction du FIT :
+  `tools/installer/mk_fit.py` (`DEVELOPMENT`, structure vérifiée par `tests/test_mk_fit.py` ;
+  acceptation d'un « kernel » non-Linux toujours `[THÉORIQUE]`).
 * Paramètres vérifiés sur un CM1406 réel par un projet tiers Linux (voir `docs/INSTALLER_USB.md`
   §3) : partition noyau de 64 Mio commençant au secteur 8192 (`cgpt -t kernel`, attributs
   priorité 15 / essais 1), enveloppe signée `futility vbutil_kernel` avec les clés dev de ChromeOS

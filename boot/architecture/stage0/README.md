@@ -85,7 +85,9 @@ END
 
 ## Comment l'exécuter (procédure, non testée ici)
 
-1. construire l'image FIT/vboot contenant `stage0.bin` + le DTB Tarkin ;
+1. construire le FIT (`tools/installer/mk_fit.py --payload stage0.bin --dtb <dtb Tarkin>`), le
+   signer **sur la machine** (`tools/installer/sign-kernel.sh`, voir `docs/INSTALLER_USB.md` §5
+   phase A), puis l'image USB (`tools/installer/mk_usb_image.py --payload <blob signé>`) ;
 2. écrire cette image sur une **clé USB** (jamais sur l'eMMC) ;
 3. mode développeur, `crossystem dev_boot_usb=1 dev_boot_signed_only=0` ;
 4. démarrer, `Ctrl+U` ;

@@ -70,6 +70,89 @@ class CollectorTests(unittest.TestCase):
         self.assertNotIn("sudo ", self.text)
 
 
+class SignKernelScriptTests(unittest.TestCase):
+    """The on-device signing script must stay dry-run by default and file-only."""
+
+    def setUp(self) -> None:
+        self.script = ROOT / "tools" / "installer" / "sign-kernel.sh"
+        self.text = self.script.read_text(encoding="utf-8")
+
+    def test_script_exists_and_packs_with_flags_0(self) -> None:
+        self.assertTrue(self.script.is_file())
+        self.assertIn("vbutil_kernel", self.text)
+        self.assertIn("--pack", self.text)
+        # --flags 0 : 0x1 froze the boot on this board (hardware finding).
+        self.assertIn("FLAGS=0", self.text)
+        self.assertIn("/dev/*", self.text)  # explicit device refusal
+
+    def _bash(self) -> str:
+        import shutil
+
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash, "bash required to test the signing script")
+        return bash  # type: ignore[return-value]
+
+    def test_dry_run_creates_nothing(self) -> None:
+        import subprocess
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fit = Path(tmp) / "in.itb"
+            fit.write_bytes(b"FAKEFIT")
+            out = Path(tmp) / "out.bin"
+            result = subprocess.run(
+                [self._bash(), str(self.script),
+                 "--fit", str(fit), "--out", str(out)],
+                capture_output=True, text=True, encoding="utf-8", timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("dry-run", result.stdout)
+            self.assertFalse(out.exists())
+
+    def test_execute_without_futility_fails_clearly(self) -> None:
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stubbin = Path(tmp) / "bin"
+            stubbin.mkdir()
+            for tool in ("mktemp", "rm", "tr", "wc"):
+                src = shutil.which(tool)
+                self.assertIsNotNone(src, f"{tool} needed for the PATH stub")
+                (stubbin / tool).symlink_to(src)  # type: ignore[arg-type]
+            fit = Path(tmp) / "in.itb"
+            fit.write_bytes(b"FAKEFIT")
+            out = Path(tmp) / "out.bin"
+            env = dict(os.environ)
+            env["PATH"] = str(stubbin)  # no futility in this PATH
+            result = subprocess.run(
+                [self._bash(), str(self.script),
+                 "--fit", str(fit), "--out", str(out), "--execute"],
+                capture_output=True, text=True, encoding="utf-8",
+                env=env, timeout=60,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("futility", result.stderr)
+            self.assertFalse(out.exists())
+
+    def test_device_output_refused_even_in_dry_run(self) -> None:
+        import subprocess
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fit = Path(tmp) / "in.itb"
+            fit.write_bytes(b"FAKEFIT")
+            result = subprocess.run(
+                [self._bash(), str(self.script),
+                 "--fit", str(fit), "--out", "/dev/null"],
+                capture_output=True, text=True, encoding="utf-8", timeout=60,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("/dev/null", result.stderr)
+
+
 class Stage0Tests(unittest.TestCase):
     """The payload must stay minimal and must not write to storage."""
 

@@ -18,7 +18,8 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 | `test_mk_usb_image.py` | constructeur d'image USB GPT ChromeOS (`tools/installer/mk_usb_image.py`) | une image flashable au layout faux ou silencieusement corrompue (GPT reparsé indépendamment ; aucun périphérique touché, `/dev/*` refusé) |
 | `test_matrix.py` | `hardware/compatibility.json` + matrice générée | une matrice qui ment (statut `WORKING` sans preuve), un document désynchronisé |
 | `test_docs.py` | présence et contenu des livrables | un dépôt qui n'a que des dossiers vides, ou une doc qui prétend un démarrage |
-| `test_scripts_safety.py` | tous les `*.sh` + sources de stage0 | un script capable de flasher, formater, ou affaiblir le boot vérifié |
+| `test_scripts_safety.py` | tous les `*.sh` (dont `sign-kernel.sh`) + sources de stage0 | un script capable de flasher, formater, affaiblir le boot vérifié, ou signer sans `--execute` |
+| `test_mk_fit.py` | constructeur de FIT (`tools/installer/mk_fit.py`), relu par le parseur FDT du projet | un FIT mal formé, un hash qui ne correspond pas aux données, un payload accepté trop grand pour la partition noyau |
 | `fdtbuilder.py` | (aide) construction de DTB en mémoire | dépendance à `dtc` ou à un binaire commité |
 
 ## Les tests d'honnêteté

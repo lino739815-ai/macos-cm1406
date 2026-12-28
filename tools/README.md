@@ -13,6 +13,8 @@ observent la machine, ils ne la modifient pas.
 | `hardware-info/collect.sh` | bash | inventaire ChromeOS lecture seule, identifiants masqués | `tests/test_scripts_safety.py` |
 | `diagnostics/journal.py` | Python 3 (stdlib) | parse un journal `MMAC1` de stage0 et note les verrous V1–V4 (lecture seule, hors machine) | `tests/test_journal.py` |
 | `installer/mk_usb_image.py` | Python 3 (stdlib) | construit une image USB brute au layout GPT ChromeOS de la clé CM1406 (gabarit **non signé**, payload optionnel) + sidecar SHA-256 ; n'écrit jamais de périphérique | `tests/test_mk_usb_image.py` |
+| `installer/mk_fit.py` | Python 3 (stdlib) | assemble un FIT non signé (payload stage0 + DTB, hashes SHA-256 intégrés) pour la partition noyau | `tests/test_mk_fit.py` |
+| `installer/sign-kernel.sh` | bash (**sur la machine**) | empaquette et signe le FIT en image vboot via `futility` (clés dev, `--flags 0`) ; dry-run par défaut, `--execute` explicite, fichier seul | `tests/test_scripts_safety.py` |
 
 ## Utilisation
 
@@ -25,6 +27,13 @@ python3 tools/device-tree/dts_scan.py dtb/dtb-0000a000.dtb | less
 
 # relire un journal stage0 capturé (UART ou pstore) et noter les verrous V1-V4
 python3 tools/diagnostics/journal.py captured.mmac1
+
+# assembler le FIT, le signer SUR le CM1406 (shell dev ChromeOS), puis construire l'image USB
+# avec le blob signé comme payload (voir docs/INSTALLER_USB.md §5, phase A)
+python3 tools/installer/mk_fit.py --payload stage0.bin --dtb tarkin.dtb --out stage0.itb
+bash tools/installer/sign-kernel.sh --fit stage0.itb --out kernel.bin            # dry-run : affiche le plan
+bash tools/installer/sign-kernel.sh --fit stage0.itb --out kernel.bin --execute  # sur la machine uniquement
+python3 tools/installer/mk_usb_image.py --out usb.img --size-mib 14336 --payload kernel.bin
 
 # inventaire de la machine (dans un shell ChromeOS, en mode développeur)
 bash tools/hardware-info/collect.sh --out ~/Downloads/inventory.txt

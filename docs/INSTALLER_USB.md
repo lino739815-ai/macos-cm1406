@@ -134,13 +134,19 @@ essais restants sur 55:52, drapeau de boot réussi au bit 56.
 
 Alignée sur `docs/ROADMAP.md` (J1 → J4) :
 
-* **Phase A — préparation sur l'hôte (jalon J1).** `tools/installer/mk_usb_image.py` construit
-  l'image GPT (partition 1 réservée au payload, partition 2 aux données) et son sidecar SHA-256.
-  La signature `futility` (clés dev, `--flags 0`) se fait ensuite **sur le CM1406 en mode
-  développeur**, en une étape manuelle documentée ; le flash ne vise qu'une **clé USB externe**
-  désignée par l'utilisateur. `[EXPÉRIMENTAL]` : builder testé sur fixtures, image non signée,
-  payload encore absent (stage0 non compilé faute de toolchain AArch64 dans l'environnement de
-  développement).
+* **Phase A — préparation (jalon J1), en trois étapes.**
+  1. Sur PC/Mac : `tools/installer/mk_fit.py` assemble le FIT (payload stage0 + DTB Tarkin, hashes
+     SHA-256 intégrés) ; `tools/installer/mk_usb_image.py` construit séparément l'image GPT de la
+     clé (partition 1 réservée au blob signé, partition 2 aux données) et son sidecar SHA-256.
+  2. **Sur le CM1406** (shell développeur ChromeOS — bash et `futility` uniquement, pas de
+     python3) : `tools/installer/sign-kernel.sh` empaquette et signe le FIT
+     (`futility vbutil_kernel --pack --vmlinuz <fit> --arch arm --flags 0`, clés dev), puis
+     `--verify`. Dry-run par défaut, `--execute` explicite, aucun périphérique touché.
+     `[NON VERIFIE sur matériel]` pour l'acceptation de notre payload non-Linux.
+  3. Sur PC/Mac : `mk_usb_image.py --payload <blob signé>`, puis flash de la **clé USB externe**
+     désignée par l'utilisateur (étape manuelle).
+  `[EXPÉRIMENTAL]` : les deux constructeurs sont testés sur fixtures ; aucun payload réel n'existe
+  encore (stage0 non compilé faute de toolchain AArch64 dans l'environnement de développement).
 * **Phase B — mesure (J1).** Boot `Ctrl+U` du payload stage0, journal récupéré par UART ou
   pstore/ramoops (le fait §3 — survie au redémarrage à chaud — renforce ce canal). Critère go/no-go
   de la roadmap J1.
