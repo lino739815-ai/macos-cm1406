@@ -297,6 +297,13 @@ class ExtFSReader:
             raise ExtFSError(f"{path}: not a regular file")
         return b"".join(self._data_blocks(inode))[:inode.size]
 
+    def read_bytes_follow(self, path: str) -> bytes:
+        """Regular-file bytes at path, following a final symlink too."""
+        inode = self._lookup(path, follow_final=True)
+        if inode.kind != S_IFREG:
+            raise ExtFSError(f"{path}: not a regular file")
+        return b"".join(self._data_blocks(inode))[:inode.size]
+
     def read_to_file(self, path: str, out) -> int:
         inode = self._lookup(path)
         if inode.kind != S_IFREG:
