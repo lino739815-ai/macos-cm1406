@@ -340,32 +340,31 @@ class ExtFSReader:
         entries: List[Tuple[str, int, int]] = []
         blocks = self._data_blocks(inode)
         for idx, data in enumerate(blocks):
-            if idx == 0 and (inode.flags & EXT4_INDEX_FL):
-                start = self._dx_leaf_start(data)
-                if start is None:
+            if inode.flags & EXT4_INDEX_FL:
+                if idx == 0:
+                    # dx root block: fake '.'/'..' + index only, the leaf
+                    # dirents live in blocks >= 1 (kernel make_index_block
+                    # sets the first index entry's block to 1).
                     continue
-                entries.extend(self._parse_dir_block(data, start))
-                continue
-            if idx > 0 and (inode.flags & EXT4_INDEX_FL):
-                if len(data) >= 8 and struct.unpack_from("<I", data, 0)[0] == 0:
+                if self._is_dx_internal(data):
                     continue  # dx internal node: index only, no leaf entries
             entries.extend(self._parse_dir_block(data, 0))
         return [(n, i, t) for (n, i, t) in entries if n not in (".", "..")]
 
     @staticmethod
-    def _dx_leaf_start(data: bytes) -> Optional[int]:
-        """Offset of leaf dirents in an indexed (dx) root block, or None."""
-        if len(data) < 32:
-            return None
-        dot_rec = struct.unpack_from("<H", data, 4)[0]  # '.' rec_len
-        count_off = dot_rec + 16  # dotdot(8) + reserved/info(8) -> dx_count
-        if count_off + 4 > len(data):
-            return None
-        count = struct.unpack_from("<I", data, count_off)[0]
-        leaf_start = count_off + count * 8
-        if leaf_start >= len(data) or count == 0 or count > 4096:
-            return None
-        return leaf_start
+    def _is_dx_internal(data: bytes) -> bool:
+        """True for a dx internal node block: it starts with a fake
+        dirent {inode=0, rec_len=blocksize, name_len=0, file_type=0}
+        followed by the dx_countlimit (kernel dx_node layout; e2fsck
+        set_int_node does the same). A leaf block whose FIRST entry is
+        deleted also starts with inode=0 but its rec_len is the deleted
+        entry's own span (< blocksize unless it is the only entry), so
+        the full-block rec_len is required -- a plain inode==0 test
+        would wrongly skip such leaf blocks."""
+        if len(data) < 16:
+            return False
+        ino, rec_len, name_len, ftype = struct.unpack_from("<IHBB", data, 0)
+        return ino == 0 and rec_len == len(data) and name_len == 0 and ftype == 0
 
     @staticmethod
     def _parse_dir_block(data: bytes, pos: int) -> List[Tuple[str, int, int]]:

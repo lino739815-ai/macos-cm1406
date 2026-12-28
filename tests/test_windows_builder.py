@@ -247,45 +247,41 @@ def build_handmade_ext4(path: Path) -> None:
         struct.pack_into("<I", img, off + 32, flags)
         img[off + 40:off + 100] = iblock60
 
-    def extent_iblock(phys):
+    def extent_iblock(phys, length=1):
         ib = bytearray(60)
         struct.pack_into("<HHHHI", ib, 0, 0xF30A, 1, 4, 0, 0)
-        struct.pack_into("<IHHI", ib, 12, 0, 1, 0, phys)  # ee_block, ee_len, ee_start_hi(u16), ee_start_lo
+        struct.pack_into("<IHHI", ib, 12, 0, length, 0, phys)  # ee_block, ee_len, ee_start_hi, ee_start_lo
         return bytes(ib)
 
-    # root dx block at phys 10: '.'(12) + fake dotdot + info + count + leaves
+    # dx root block at phys 10 (kernel/e2fsck layout): '.'(12) +
+    # '..'(rec_len=bs-12) + dx_root_info@24 + dx_countlimit@32 +
+    # dx_entry[1]@40 {hash=0, block=1}; leaf dirents in logical block 1.
     root = bytearray(bs)
     struct.pack_into("<IHBB", root, 0, 2, 12, 1, 2)
     root[8:9] = b"."
-    struct.pack_into("<IHBB", root, 12, 2, 24, 2, 2)
+    struct.pack_into("<IHBB", root, 12, 2, bs - 12, 2, 2)
     root[20:22] = b".."
-    root[25] = 8  # info_length
-    struct.pack_into("<I", root, 28, 1)  # dx_count = 1
-    leaf = 36
-    entries = [(b"hello.txt", 3, 1), (b"sub", 4, 2), (b"link", 5, 7)]
-    off = leaf
-    for idx, (nb, ino, ft) in enumerate(entries):
-        elen = (8 + len(nb) + 3) & ~3
-        if idx == len(entries) - 1:
-            elen = bs - off
-        struct.pack_into("<IHBB", root, off, ino, elen, len(nb), ft)
-        root[off + 8:off + 8 + len(nb)] = nb
-        off += elen
+    root[29] = 8  # dx_root_info.info_length
+    struct.pack_into("<II", root, 32, (bs - 32) // 8, 2)  # countlimit {limit, count}
+    struct.pack_into("<II", root, 40, 0, 1)  # dx_entry[1]: hash 0 -> leaf block 1
     img[10 * bs:11 * bs] = root
-    inode(2, 0o40755, bs, 0x80000 | 0x1000, 8, extent_iblock(10))
-    # hello.txt at phys 11
-    img[11 * bs:11 * bs + 10] = b"cm1406-ok\n"
-    inode(3, 0o100644, 10, 0x80000, 8, extent_iblock(11))
-    # sub dir at phys 12 (linear)
-    img[12 * bs:13 * bs] = _dir_block([(b".", 4, 2), (b"..", 2, 2), (b"inner", 6, 1)])
-    inode(4, 0o40755, bs, 0x80000, 8, extent_iblock(12))
+    # leaf block (logical 1) at phys 11
+    img[11 * bs:12 * bs] = _dir_block(
+        [(b"hello.txt", 3, 1), (b"sub", 4, 2), (b"link", 5, 7)])
+    inode(2, 0o40755, 2 * bs, 0x80000 | 0x1000, 16, extent_iblock(10, 2))
+    # hello.txt data at phys 12
+    img[12 * bs:12 * bs + 10] = b"cm1406-ok\n"
+    inode(3, 0o100644, 10, 0x80000, 8, extent_iblock(12))
+    # sub dir at phys 13 (linear)
+    img[13 * bs:14 * bs] = _dir_block([(b".", 4, 2), (b"..", 2, 2), (b"inner", 6, 1)])
+    inode(4, 0o40755, bs, 0x80000, 8, extent_iblock(13))
     # fast symlink inode 5
     ib = bytearray(60)
     ib[:9] = b"hello.txt"
     inode(5, 0o120777, 9, 0, 0, bytes(ib))
-    # sub/inner at phys 13
-    img[13 * bs:13 * bs + 3] = b"abc"
-    inode(6, 0o100644, 3, 0x80000, 8, extent_iblock(13))
+    # sub/inner data at phys 14
+    img[14 * bs:14 * bs + 3] = b"abc"
+    inode(6, 0o100644, 3, 0x80000, 8, extent_iblock(14))
     path.write_bytes(bytes(img))
 
 
