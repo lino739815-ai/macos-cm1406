@@ -158,7 +158,7 @@ def extract_bin(zip_path: Path, bin_path: Path, expected_size: int = 0) -> Path:
     return bin_path
 
 
-def ensure_recovery(work: Path, recovery_arg: str) -> Path:
+def ensure_recovery(work: Path, recovery_arg: str, keep: bool = False) -> Path:
     if recovery_arg:
         p = Path(recovery_arg)
         if p.suffix == ".bin":
@@ -186,6 +186,9 @@ def ensure_recovery(work: Path, recovery_arg: str) -> Path:
         if actual.lower() != expected_md5.lower():
             raise SystemExit(f"erreur: md5 du .bin {actual} != attendu {expected_md5}")
         log("  md5 OK")
+    if not keep and zip_path.exists():
+        # Free disk early (CI runners are space-limited): the .bin is enough.
+        zip_path.unlink()
     return bin_path
 
 
@@ -411,11 +414,16 @@ def main(argv=None) -> int:
     log("[1/5] cles dev publiques (upstream vboot)...")
     keys_dir = ensure_devkeys(work)
     log("[2/5] image de restauration ChromeOS TARKIN...")
-    recovery_bin = ensure_recovery(work, args.recovery)
+    recovery_bin = ensure_recovery(work, args.recovery, keep=args.keep)
     log("[3/5] noyau stock extrait et re-signe (Python pur)...")
     kernel_blob = find_stock_kernel(recovery_bin, keys_dir)
     log("[4/5] extraction busybox + modules + firmware du rootfs recovery...")
     extracted = extract_rootfs(recovery_bin, staging)
+    if not args.keep and not args.recovery:
+        downloaded_bin = work / "recovery.bin"
+        if downloaded_bin.exists():
+            log(f"  suppression de {downloaded_bin} ({downloaded_bin.stat().st_size} octets)")
+            downloaded_bin.unlink()
     plan = build_staging(staging, extracted["symlinks"])
     log("[5/5] assemblage du .img (ext2 pur Python + GPT)...")
     assemble(staging, plan, work, out_img, kernel_blob)
