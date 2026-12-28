@@ -14,9 +14,9 @@
 # Adaptation for this project: the rootfs boots to an interactive shell
 # (busybox sh on the stock console); the installer menu screen is the
 # `installer` command there (stub functions). Nothing is written to the
-# internal eMMC: the
-# internal kernel partition and /lib/modules + /lib/firmware are only READ;
-# the only write is the external USB stick named on the command line.
+# internal eMMC: the internal kernel partition and /lib/modules +
+# /lib/firmware are only READ. Writes go to the .img file, and — only when
+# --device is given — to that external USB stick.
 # Crossystem dev-boot flags are NEVER written by this script (repo safety
 # rule): it only verifies them read-only and prints the manual commands
 # (protocol step 0, docs/PROTOCOLE_TEST_USB.md).
@@ -26,7 +26,14 @@
 # into the same folder (Downloads):
 #   build-usb-on-device.sh   mk_rootfs_image.py
 #   sudo bash build-usb-on-device.sh             # dry-run: print the plan only
-#   sudo bash build-usb-on-device.sh --execute /dev/sdX
+#   sudo bash build-usb-on-device.sh --execute --image ./cm1406-shell.img
+#   sudo bash build-usb-on-device.sh --execute --image ./cm1406-shell.img --device /dev/sdX
+#
+# The deliverable is always a flashable .img file (GPT disk image: p1 signed
+# stock kernel, p2 rootfs). It is assembled on-device because the stock
+# kernel blob inside it must come from this machine — the method proven on
+# this board; a synthetic-kernel .img was rejected by depthcharge twice.
+# Flash the .img afterwards from anywhere: dd, balenaEtcher, Rufus...
 #
 # Status: DEVELOPMENT [EXPÉRIMENTAL]. The boot path (stock kernel + repack +
 # embedded initramfs + our rootfs) follows a method demonstrated on this
@@ -43,28 +50,62 @@ KERNEL_TYPE_GUID="fe3a2a5d-4f32-41a7-b725-accc3285a309"
 DEVKEYS_DIR="/usr/share/vboot/devkeys"
 MIN_USB_BYTES=$((8 * 1024 * 1024 * 1024))
 
+# Disk layout of the produced .img (ChromeOS GPT, 512-byte sectors):
+# p1 = signed stock kernel (64 MiB), p2 = INSTALLER rootfs (4 GiB),
+# plus a 1 MiB end margin for the backup GPT.
+P1_START=8192
+P1_SECTORS=131072
+P2_START=139264
+P2_SECTORS=8388608
+END_MARGIN_SECTORS=2048
+TOTAL_SECTORS=$((P2_START + P2_SECTORS + END_MARGIN_SECTORS))
+IMAGE_BYTES=$((TOTAL_SECTORS * 512))
+
 # Stock-style kernel command line (ChromeOS initramfs finds the rootfs on the
 # partition right after the kernel partition: PARTNROFF=1), plus our marker.
 CMDLINE='console= loglevel=7 init=/sbin/init root=PARTUUID=%U/PARTNROFF=1 rootwait rw noinitrd net.ifnames=0 lsm=capability,landlock,yama,bpf cpuidle.governor=teo irqchip.gicv3_pseudo_nmi=1 cm1406.installer=j1'
 
+die() { echo "error: $*" >&2; exit 1; }
+warn() { echo "   [!] $*" >&2; }
+info() { echo "$*"; }
+
 EXECUTE=0
+FORCE=0
 USB_DEV=""
-for arg in "$@"; do
+IMAGE_PATH="cm1406-shell.img"
+ARGS=("$@")
+i=0
+while (( i < ${#ARGS[@]} )); do
+  arg="${ARGS[$i]}"
   case "$arg" in
     --execute) EXECUTE=1 ;;
+    --force) FORCE=1 ;;
+    --image)
+      i=$((i + 1))
+      (( i < ${#ARGS[@]} )) || die "--image needs a file path (e.g. --image ./cm1406-shell.img)."
+      IMAGE_PATH="${ARGS[$i]}" ;;
+    --device)
+      i=$((i + 1))
+      (( i < ${#ARGS[@]} )) || die "--device needs a device path (e.g. --device /dev/sdX)."
+      USB_DEV="${ARGS[$i]}" ;;
     -h|--help)
-      echo "Usage: sudo bash $PROG [--execute /dev/sdX]"
-      echo "  no --execute     dry-run: detect and print the plan, write nothing"
-      echo "  --execute DEV    build the installer USB on DEV (external USB only)"
+      echo "Usage: sudo bash $PROG [--execute] [--image FILE] [--device /dev/sdX] [--force]"
+      echo "  (no args)         dry-run: detect and print the plan, write nothing"
+      echo "  --execute         build the flashable .img (default: ./cm1406-shell.img)"
+      echo "  --image FILE      .img path to build (regular file, never a /dev path)"
+      echo "  --device DEV      also flash the .img to DEV (external USB only, erased)"
+      echo "  --force           overwrite the .img if it already exists"
       exit 0 ;;
     /dev/*) USB_DEV="$arg" ;;
     *) echo "error: unknown argument: $arg (try --help)" >&2; exit 2 ;;
   esac
+  i=$((i + 1))
 done
 
-die() { echo "error: $*" >&2; exit 1; }
-warn() { echo "   [!] $*" >&2; }
-info() { echo "$*"; }
+# The deliverable is a regular .img file — never write the image onto a device path.
+case "$IMAGE_PATH" in
+  /dev/*|"") die "--image must be a regular file path, not a device: '${IMAGE_PATH:-<empty>}'." ;;
+esac
 
 partition_path() { # disk, index -> partition device path
   if [[ "$1" =~ [0-9]$ ]]; then printf '%sp%s\n' "$1" "$2"; else printf '%s%s\n' "$1" "$2"; fi
@@ -73,7 +114,7 @@ partition_path() { # disk, index -> partition device path
 # ---------------------------------------------------------------- detection
 INFO_LINES=()
 MISSING_TOOLS=()
-for t in futility cgpt blockdev dd md5sum python3 df du; do
+for t in futility cgpt blockdev dd md5sum sha256sum python3 df du truncate; do
   command -v "$t" >/dev/null 2>&1 || MISSING_TOOLS+=("$t")
 done
 
@@ -128,7 +169,7 @@ fi
 # ------------------------------------------------------------------- safety
 check_usb_device() {
   local dev="$1" base size sysfs
-  [[ -n "$dev" ]] || die "no USB device given (--execute /dev/sdX required)."
+  [[ -n "$dev" ]] || die "no USB device given (--device /dev/sdX required)."
   [[ -b "$dev" ]] || die "$dev is not a block device."
   case "$dev" in
     *mmcblk0*) die "$dev looks like the internal eMMC — refused." ;;
@@ -139,7 +180,8 @@ check_usb_device() {
   [[ "$sysfs" == *"/usb"* ]] || die "$dev does not look like a USB disk (/sys/class/block/$base = ${sysfs:-unknown}) — refused."
   size="$(blockdev --getsize64 "$dev" 2>/dev/null || echo 0)"
   (( size >= MIN_USB_BYTES )) || die "$dev is ${size} bytes; a >= 8 GiB stick is required (firmware/modules copy). Replug a bigger stick."
-  info "USB device : $dev (${size} bytes) — will be ERASED."
+  (( size >= IMAGE_BYTES )) || die "$dev (${size} bytes) is smaller than the .img (${IMAGE_BYTES} bytes). Replug a bigger stick."
+  info "USB device : $dev (${size} bytes) — will be ERASED by the flash step." 
 }
 
 print_flag_instructions() {
@@ -180,6 +222,8 @@ echo "   kmod            : ${KMOD_SRC:-not found}"
 echo "   usb boot flag   : ${USB_FLAG:-none detected} (signed_only lu : ${SIGNED_ONLY:-inconnu})"
 echo "   kernel cmdline  : $CMDLINE"
 echo "   signing         : futility vbutil_kernel --repack --flags 0 (devkeys)"
+echo "   output .img     : $IMAGE_PATH (${IMAGE_BYTES} bytes logical, sparse file)"
+echo "   flash too       : ${USB_DEV:-no (--device /dev/sdX to also flash the stick)}"
 if (( ${#MISSING_TOOLS[@]} > 0 )); then
   echo "   missing tools   : ${MISSING_TOOLS[*]} (present on the CM1406; required to EXECUTE)"
 fi
@@ -193,24 +237,32 @@ if (( EXECUTE == 0 )); then
          --keyblock <devkeys>/kernel.keyblock --signprivate <devkeys>/kernel_data_key.vbprivk \
          --config cmdline --flags 0
      then --verify and a <= 64 MiB size check
-  3. partition the USB stick (ERASED): cgpt create; cgpt boot -p;
-       p1 kernel  8192..139263   (64 MiB, KERN-A, -S 1 -T 1 -P 15)
-       p2 data    139264..end    (INSTALLER, ext4)
-  4. rootfs on p2: /sbin/init + text installer UI (embedded below), busybox,
+  3. create the flashable .img (sparse file, ChromeOS GPT via cgpt):
+       p1 kernel  8192..139263          (64 MiB, KERN-A, -S 1 -T 1 -P 15)
+       p2 data    139264..+4GiB         (INSTALLER, ext4)
+  4. rootfs on p2: /sbin/init + interactive shell (embedded below), busybox,
      ChromeOS modules (/lib/modules/$KVER) and firmware copied from the running system
-  5. dd the signed kernel to p1; read back, md5 + futility --verify; cgpt -S 1 -T 1 -P 15
-To write the stick:  sudo bash build-usb-on-device.sh --execute /dev/sdX
+  5. dd the rootfs image and the signed kernel into the .img at the partition
+     offsets; extract p1 back out of the .img, md5 + futility --verify; sha256sum
+  6. optional (--device /dev/sdX): flash the .img to the stick (ERASED) and
+     re-verify the kernel partition read back from the stick
+To build the .img:  sudo bash build-usb-on-device.sh --execute --image ./cm1406-shell.img
+(flash it afterwards from any OS: dd if=cm1406-shell.img of=STICK bs=4M, or Etcher/Rufus)
 PLAN
   exit 0
 fi
 
 # ------------------------------------------------------------------ execute
-[[ -n "$USB_DEV" ]] || die "--execute requires the USB device path, e.g. --execute /dev/sdX."
 (( EUID == 0 )) || die "EXECUTE needs root: re-run with sudo."
-check_usb_device "$USB_DEV"
-printf 'Type the device path (%s) to ERASE it and continue: ' "$USB_DEV"
-read -r CONFIRM_DEV || true
-[[ "$CONFIRM_DEV" == "$USB_DEV" ]] || die "confirmation mismatch — nothing was written."
+if [[ -e "$IMAGE_PATH" && $FORCE -eq 0 ]]; then
+  die "$IMAGE_PATH already exists (use --force to overwrite, or choose another --image path)."
+fi
+if [[ -n "$USB_DEV" ]]; then
+  check_usb_device "$USB_DEV"
+  printf 'Type the device path (%s) to ERASE it and continue: ' "$USB_DEV"
+  read -r CONFIRM_DEV || true
+  [[ "$CONFIRM_DEV" == "$USB_DEV" ]] || die "confirmation mismatch — nothing was written."
+fi
 (( ${#MISSING_TOOLS[@]} == 0 )) || die "missing tools: ${MISSING_TOOLS[*]}"
 [[ -b "$KERN_PART" ]] || die "active ChromeOS kernel partition not found: ${KERN_PART:-?}"
 [[ -f "$DEVKEYS_DIR/kernel.keyblock" && -f "$DEVKEYS_DIR/kernel_data_key.vbprivk" ]] \
@@ -249,24 +301,15 @@ futility vbutil_kernel --verify "$WORK/kernel.bin"
 (( $(stat -c %s "$WORK/kernel.bin") <= 64 * 1024 * 1024 )) \
   || die "signed kernel exceeds the 64 MiB kernel partition."
 
-echo "== Partitioning $USB_DEV (ChromeOS GPT: p1 kernel, p2 rootfs) — ERASES the stick..."
-cgpt create "$USB_DEV"
-cgpt boot -p "$USB_DEV"
-cgpt add -i 1 -t kernel -b 8192 -s 131072 -l KERN-A -S 1 -T 1 -P 15 "$USB_DEV"
-TOTAL_SECTORS="$(blockdev --getsz "$USB_DEV")"
-P2_SIZE=$((TOTAL_SECTORS - 139264 - 2048))
-(( P2_SIZE > 0 )) || die "USB device too small to partition."
-cgpt add -i 2 -t data -b 139264 -s "$P2_SIZE" -l INSTALLER "$USB_DEV"
-cgpt show "$USB_DEV"
-PART1="$(partition_path "$USB_DEV" 1)"
-PART2="$(partition_path "$USB_DEV" 2)"
-for _ in $(seq 1 15); do
-  [[ -b "$PART1" && -b "$PART2" ]] && break
-  sleep 1
-done
-[[ -b "$PART1" && -b "$PART2" ]] || die "partition devices did not appear ($PART1/$PART2). Replug the stick (without opening Files) and run again."
+echo "== Creating the flashable .img $IMAGE_PATH (sparse, ChromeOS GPT: p1 kernel, p2 rootfs)..."
+truncate -s "$IMAGE_BYTES" "$IMAGE_PATH"
+cgpt create "$IMAGE_PATH"
+cgpt boot -p "$IMAGE_PATH"
+cgpt add -i 1 -t kernel -b "$P1_START" -s "$P1_SECTORS" -l KERN-A -S 1 -T 1 -P 15 "$IMAGE_PATH"
+cgpt add -i 2 -t data -b "$P2_START" -s "$P2_SECTORS" -l INSTALLER "$IMAGE_PATH"
+cgpt show "$IMAGE_PATH"
 
-P2_BYTES=$((P2_SIZE * 512))
+P2_BYTES=$((P2_SECTORS * 512))
 
 echo "== Assembling the installer rootfs..."
 mkdir -p "$ROOTFS/sbin" "$ROOTFS/bin" "$ROOTFS/usr/local/bin" "$ROOTFS/etc" \
@@ -529,34 +572,60 @@ sync
 echo "== Building the partition-2 filesystem image (regular file)..."
 python3 "$HELPER" --from-dir "$ROOTFS" --out "$WORK/p2.img" \
   --size-bytes "$P2_BYTES" --label INSTALLER --force
-echo "== Writing the rootfs image to $PART2..."
-dd if="$WORK/p2.img" of="$PART2" bs=4M conv=fsync status=progress
+echo "== Writing the rootfs image into $IMAGE_PATH partition 2 (offset $P2_START sectors)..."
+dd if="$WORK/p2.img" of="$IMAGE_PATH" bs=4M seek=17 conv=notrunc,sparse,fsync status=progress
 sync
 
-echo "== Writing the signed kernel to $PART1..."
-dd if="$WORK/kernel.bin" of="$PART1" bs=1M conv=fsync status=progress
+echo "== Writing the signed kernel into $IMAGE_PATH partition 1 (offset $P1_START sectors)..."
+dd if="$WORK/kernel.bin" of="$IMAGE_PATH" bs=512 seek="$P1_START" conv=notrunc,sparse,fsync status=progress
 sync
 KSIZE="$(stat -c %s "$WORK/kernel.bin")"
-dd if="$PART1" of="$WORK/readback.bin" bs=1M count=$(( (KSIZE + 1048575) / 1048576 )) status=none
+dd if="$IMAGE_PATH" of="$WORK/readback.bin" bs=1M skip=4 count=$(( (KSIZE + 1048575) / 1048576 )) status=none
 head -c "$KSIZE" "$WORK/readback.bin" > "$WORK/readback.trim"
 [[ "$(md5sum < "$WORK/readback.trim" | awk '{print $1}')" == "$(md5sum < "$WORK/kernel.bin" | awk '{print $1}')" ]] \
-  || die "the kernel read back from $PART1 differs from what was written. Try another USB port or stick."
-futility vbutil_kernel --verify "$WORK/readback.trim" >/dev/null || die "the kernel on $PART1 does not verify."
-cgpt add -i 1 -S 1 -T 1 -P 15 "$USB_DEV"
-cgpt show "$USB_DEV"
-sync
+  || die "the kernel inside $IMAGE_PATH differs from what was written."
+futility vbutil_kernel --verify "$WORK/readback.trim" >/dev/null || die "the kernel inside $IMAGE_PATH does not verify."
+IMG_SHA256="$(sha256sum "$IMAGE_PATH" | awk '{print $1}')"
+info "Image verified: kernel inside the .img matches (md5 + futility --verify)."
+info "sha256($IMAGE_PATH) = $IMG_SHA256"
+
+FLASHED=""
+if [[ -n "$USB_DEV" ]]; then
+  echo "== Flashing $IMAGE_PATH to $USB_DEV (ERASES the stick)..."
+  dd if="$IMAGE_PATH" of="$USB_DEV" bs=4M conv=fsync status=progress
+  sync
+  PART1="$(partition_path "$USB_DEV" 1)"
+  for _ in $(seq 1 15); do
+    [[ -b "$PART1" ]] && break
+    sleep 1
+  done
+  [[ -b "$PART1" ]] || die "kernel partition did not appear on $USB_DEV after flashing. Replug the stick and check with cgpt show $USB_DEV."
+  dd if="$PART1" of="$WORK/devreadback.bin" bs=1M count=$(( (KSIZE + 1048575) / 1048576 )) status=none
+  head -c "$KSIZE" "$WORK/devreadback.bin" > "$WORK/devreadback.trim"
+  [[ "$(md5sum < "$WORK/devreadback.trim" | awk '{print $1}')" == "$(md5sum < "$WORK/kernel.bin" | awk '{print $1}')" ]] \
+    || die "the kernel read back from $USB_DEV differs from the .img. Try another USB port or stick."
+  futility vbutil_kernel --verify "$WORK/devreadback.trim" >/dev/null || die "the kernel on $USB_DEV does not verify."
+  cgpt show "$USB_DEV"
+  sync
+  FLASHED=" (also flashed to $USB_DEV and verified there)"
+fi
 
 cat <<DONE
 
-[+] Installer USB stick ready ($USB_DEV).
-    1. Power off, plug the stick in, power on. At "OS verification is OFF" press Ctrl+U.
-    2. The stock ChromeOS kernel boots (embedded initramfs), mounts this stick as
+[+] Installer .img ready: $IMAGE_PATH$FLASHED
+    sha256: $IMG_SHA256
+    1. Flash it to a >= 8 GiB USB stick if not flashed already, e.g.:
+         sudo dd if=$IMAGE_PATH of=STICK bs=4M status=progress conv=fsync
+       (STICK = your USB stick device, e.g. /dev/sdX — check with lsblk, never
+        the internal disk; or use balenaEtcher/Rufus)
+    2. Power off, plug the stick in, power on. At "OS verification is OFF" press Ctrl+U.
+    3. The stock ChromeOS kernel boots (embedded initramfs), mounts this stick as
        root, and an interactive shell appears (prompt cm1406:~#): type commands.
        'installer' shows the J1 menu screen (entries 1-4 are stubs, 5 reboots);
        Ctrl+Alt+F2/F3 give more shells. Power-off also leaves it.
-    3. Boot log of the session: partition 2 of the stick, /var/log/installer-boot.log
+    4. Boot log of the session: partition 2 of the stick, /var/log/installer-boot.log
        (readable from ChromeOS by mounting the INSTALLER partition).
-    4. Work files kept for inspection: $WORK (stock.bin read copy, kernel.bin, p2.img).
-    5. Afterwards, restore normal flags if desired (ChromeOS dev shell):
+    5. Work files kept for inspection: $WORK (stock.bin read copy, kernel.bin, p2.img).
+    6. Afterwards, restore normal flags if desired (ChromeOS dev shell):
          sudo crossystem dev_boot_usb=0 dev_boot_signed_only=1   (or dev_boot_external=0)
 DONE

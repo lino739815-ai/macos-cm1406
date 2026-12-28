@@ -50,9 +50,16 @@ class TestBuilderStatic(unittest.TestCase):
         self.assertIn("vbutil_kernel --verify", self.src)
 
     def test_gpt_layout_matches_board(self) -> None:
-        self.assertIn("cgpt add -i 1 -t kernel -b 8192 -s 131072 -l KERN-A", self.src)
+        self.assertIn("P1_START=8192", self.src)
+        self.assertIn("P1_SECTORS=131072", self.src)
+        self.assertIn("P2_START=139264", self.src)
+        self.assertIn('cgpt add -i 1 -t kernel -b "$P1_START" -s "$P1_SECTORS" -l KERN-A', self.src)
+        self.assertIn('cgpt add -i 2 -t data -b "$P2_START" -s "$P2_SECTORS" -l INSTALLER', self.src)
         self.assertIn("-S 1 -T 1 -P 15", self.src)
-        self.assertIn("-b 139264", self.src)
+        # The GPT is created on the .img regular file (the deliverable).
+        self.assertIn('truncate -s "$IMAGE_BYTES" "$IMAGE_PATH"', self.src)
+        self.assertIn('cgpt create "$IMAGE_PATH"', self.src)
+        self.assertIn('of="$IMAGE_PATH"', self.src)
 
     def test_crossystem_flags_are_read_only(self) -> None:
         # Repo safety rule: no script may weaken verified boot automatically.
@@ -73,6 +80,9 @@ class TestBuilderStatic(unittest.TestCase):
         self.assertNotIn("mkfs", self.src)
         self.assertIn("mk_rootfs_image.py", self.src)
         self.assertIn("set -euo pipefail", self.src)
+        # The deliverable is always a regular .img file, never a device path.
+        self.assertIn("--image must be a regular file", self.src)
+        self.assertIn("already exists (use --force", self.src)
 
     def test_no_stock_blob_committed(self) -> None:
         # The stock kernel binary must stay on the device: the builder only
@@ -91,11 +101,18 @@ class TestBuilderCli(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("DRY-RUN", proc.stdout)
         self.assertIn("--repack", proc.stdout)
+        self.assertIn("output .img", proc.stdout)
+        self.assertIn("cm1406-shell.img", proc.stdout)
 
-    def test_execute_without_device_refused(self) -> None:
-        proc = self.run_builder("--execute")
+    def test_image_must_be_a_regular_file(self) -> None:
+        proc = self.run_builder("--execute", "--image", "/dev/null")
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("--execute requires the USB device path", proc.stderr)
+        self.assertIn("regular file", proc.stderr)
+
+    def test_image_needs_a_value(self) -> None:
+        proc = self.run_builder("--execute", "--image")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("--image needs a file path", proc.stderr)
 
 
 class TestEmbeddedInstallerUi(unittest.TestCase):

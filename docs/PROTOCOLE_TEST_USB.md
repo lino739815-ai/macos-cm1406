@@ -52,16 +52,26 @@ Le premier essai matériel de la méthode B (FIT stage0 sec) a été refusé par
 `boot-nixos-on-cm1406` — reprend le **noyau ChromeOS stock** de la machine, re-signé avec
 les clés dev (`futility --repack --flags 0`, initramfs interne conservé), et l'interface
 tourne dans un rootfs minimal sur la partition 2 de la clé. Outil :
-`tools/installer/build-usb-on-device.sh` (un seul fichier) :
+`tools/installer/build-usb-on-device.sh` (avec son helper `mk_rootfs_image.py`,
+à copier ensemble). Le livrable est **toujours un fichier `.img`** flashable,
+construit sur la machine (le noyau stock qu'il contient doit venir de la
+machine — c'est la méthode prouvée sur cette carte) :
 
-1. Copier `build-usb-on-device.sh` dans Downloads du CM1406 (mode développeur).
+1. Copier les **deux** fichiers dans Downloads du CM1406 (mode développeur).
 2. Dry-run (ne touche à rien) : `sudo bash build-usb-on-device.sh` — relire le plan affiché.
-3. Brancher la clé USB externe (≥ 8 Go), puis exécuter :
-   `sudo bash build-usb-on-device.sh --execute /dev/sdX`
-   (remplacer `sdX` par la clé ; taper le chemin exact pour confirmer l'effacement).
+3. Construire le `.img` :
+   `sudo bash build-usb-on-device.sh --execute --image ./cm1406-shell.img`
    Le script vérifie les flags de l'étape 0 en lecture seule avant toute écriture
    (aucun script du repo ne les modifie automatiquement — règle de sécurité).
-4. Éteindre, clé insérée, Ctrl+U. Un shell interactif démarre (`cm1406:~#`) :
+   L'image produite est vérifiée (noyau relu dans le `.img` : md5 +
+   `futility --verify`) et son sha256 est affiché.
+4. Flasher le `.img` sur une clé USB externe (≥ 8 Go), depuis le shell ChromeOS :
+   `sudo dd if=cm1406-shell.img of=/dev/sdX bs=4M status=progress conv=fsync`
+   (remplacer `sdX` par la clé, vérifiée avec `lsblk -o NAME,SIZE,MODEL,TRAN`) —
+   ou depuis n'importe quel OS avec balenaEtcher/Rufus. Équivalent en une passe :
+   `--execute --image ./cm1406-shell.img --device /dev/sdX`
+   (taper le chemin exact de la clé pour confirmer l'effacement).
+5. Éteindre, clé insérée, Ctrl+U. Un shell interactif démarre (`cm1406:~#`) :
    tapez vos commandes (`lsblk`, `df -h`, `dmesg`…) ; `installer` affiche l'écran
    J1 en menu (entrées 1-4 = stubs « fonction non implémentée », 5 = redémarrer) ;
    `reboot`/`poweroff` quittent. Ctrl+Alt+F2/F3 = shells supplémentaires.

@@ -111,7 +111,9 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
   `root=PARTUUID=%U/PARTNROFF=1`), méthode prouvée sur cette carte par
   `boot-nixos-on-cm1406` ; outil du projet : `tools/installer/build-usb-on-device.sh`
   (tourne sur le CM1406 — le binaire stock est lu sur la machine, jamais committé ni
-  emporté). Le rootfs démarre sur un shell interactif busybox (`cm1406:~#`) : les
+  emporté). Son livrable est **toujours un fichier `.img`** flashable (GPT : p1 =
+  noyau stock re-signé relu et vérifié dans l'image, p2 = rootfs) ; le flashage de
+  la clé est une étape séparée (`dd`/Etcher/Rufus, ou `--device` en une passe). Le rootfs démarre sur un shell interactif busybox (`cm1406:~#`) : les
   modules stock y sont chargés via le vrai kmod copié par le builder (depmod au
   build, comme le service `tarkin-modules` de NixOS décompresse + `depmod -a` au
   boot) — c'est la condition pour avoir écran (fbcon) et clavier ; l'installation
