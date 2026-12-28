@@ -287,7 +287,7 @@ class ExtFSReader:
 
     def listdir(self, path: str) -> List[Tuple[str, int, int]]:
         """(name, inode, file_type) entries of a directory (no '.'/'..')."""
-        inode = self._lookup(path)
+        inode = self._lookup(path, follow_final=True)
         if inode.kind != S_IFDIR:
             raise ExtFSError(f"{path}: not a directory")
         return self._listdir_inode(inode)
@@ -337,21 +337,46 @@ class ExtFSReader:
             pos += rec_len
         return out
 
-    def _lookup(self, path: str) -> _Inode:
+    def _lookup(self, path: str, follow_final: bool = False) -> _Inode:
+        """Resolve a path to an inode, following symlinks in intermediate
+        components (ChromeOS rootfs is merged-/usr: /bin, /lib, /sbin are
+        symlinks to /usr/...). Relative targets resolve against the
+        containing directory; the final component is followed only when
+        follow_final is set (lstat semantics otherwise)."""
         parts = [p for p in path.split("/") if p not in ("", ".")]
-        inode = self.read_inode(2)
-        for comp in parts:
+        stack: List[_Inode] = [self.read_inode(2)]
+        queue = list(parts)
+        hops = 0
+        while queue:
+            comp = queue.pop(0)
             if comp == "..":
-                raise ExtFSError("'..' lookup not supported")
-            nxt = None
-            for name, ino, _t in self._listdir_inode(inode):
+                if len(stack) > 1:
+                    stack.pop()
+                continue
+            found = None
+            for name, ino, _t in self._listdir_inode(stack[-1]):
                 if name == comp:
-                    nxt = self.read_inode(ino)
+                    found = self.read_inode(ino)
                     break
-            if nxt is None:
+            if found is None:
                 raise ExtFSError(f"path not found: {path}")
-            inode = nxt
-        return inode
+            is_final = not queue
+            if found.kind == S_IFLNK and (not is_final or follow_final):
+                hops += 1
+                if hops > 40:
+                    raise ExtFSError(f"too many symlinks resolving {path}")
+                target = self.readlink_inode(found)
+                tparts = [p for p in target.split("/") if p not in ("", ".")]
+                if target.startswith("/"):
+                    stack = [self.read_inode(2)]
+                queue = tparts + queue
+                continue
+            if is_final:
+                return found
+            if found.kind != S_IFDIR:
+                raise ExtFSError(f"{path}: component {comp} is not a directory")
+            stack.append(found)
+        return stack[-1]
 
     def extract_tree(self, src_path: str, dest_dir: Path) -> Dict[str, str]:
         """Recursively extract a tree into dest_dir (created as needed).
