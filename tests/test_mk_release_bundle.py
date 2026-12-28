@@ -71,6 +71,8 @@ class BundleTests(unittest.TestCase):
         dtb_node = fdt.find_path(root, "/images/fdt@1")
         inner = fdt.parse(dtb_node.get("data").value)
         self.assertIn("SYNTHETIC", inner.string("model"))
+        # Board compatible on purpose (depthcharge matching); tree stays synthetic.
+        self.assertEqual(inner.string("compatible"), "google,tarkin")
 
     def test_template_image_layout_and_empty_kernel_partition(self) -> None:
         raw = lzma.decompress((self.out / "usb-template.img.xz").read_bytes())

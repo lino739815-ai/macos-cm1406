@@ -29,6 +29,22 @@ Succès = un journal `MMAC1` complet récupéré et décodable par
 
 ## 3. Procédure
 
+### Étape 0 — Autoriser le boot USB signé dev sur le CM1406 (une fois, indispensable)
+
+Dans le shell développeur du CM1406 (crosh → `shell`), régler les flags crossystem
+**avant** le premier essai — sans eux, depthcharge refuse un noyau USB signé avec les
+clés dev et affiche une erreur au lieu de démarrer le payload :
+
+```sh
+sudo crossystem dev_boot_signed_only=0
+sudo crossystem dev_boot_usb=1        # si la variable est inconnue : dev_boot_external=1
+crossystem dev_boot_usb dev_boot_signed_only   # doit afficher « 1 » puis « 0 »
+```
+
+C'est le réglage qu'applique l'installeur de `boot-nixos-on-cm1406`
+(`tarkin_enable_usb_boot` dans son `install.sh`) sur cette même carte. Restauration en
+fin d'essai : voir §6 / rollback (`dev_boot_usb=0 dev_boot_signed_only=1`).
+
 ### Étape 1 — Préparer la clé sur le PC (revue par les yeux, pas à l'aveugle)
 
 ```sh

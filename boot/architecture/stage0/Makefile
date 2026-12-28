@@ -25,7 +25,7 @@ ifdef PSCI_CONDUIT_HVC
 CFLAGS += -DPSCI_CONDUIT_HVC
 endif
 
-OBJS := start.o main.o log.o fdt_min.o
+OBJS := start.o main.o log.o fdt_min.o ui.o
 
 all: stage0.bin
 

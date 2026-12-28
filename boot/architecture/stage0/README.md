@@ -52,7 +52,7 @@ exécution sur machine toujours pas :
 pip install --user ziglang   # ou zig système, même version de commandes
 ZIG="python3 -m ziglang"
 $ZIG cc -target aarch64-freestanding -mcpu=generic -c start.S -o start.o
-for f in main log fdt_min; do
+for f in main log fdt_min ui; do
   $ZIG cc -target aarch64-freestanding -mcpu=generic -std=c11 -O2 -ffreestanding \
     -fno-builtin -nostdlib -mgeneral-regs-only -fno-stack-protector -fno-pic \
     -mno-outline-atomics -c $f.c -o $f.o
@@ -61,6 +61,15 @@ $ZIG cc -target aarch64-freestanding -nostdlib -T linker.ld -Wl,--build-id=none 
   -o stage0.elf start.o main.o log.o fdt_min.o
 $ZIG objcopy -O binary stage0.elf stage0.bin
 ```
+
+Le payload dessine aussi un shell d'interface d'installation (jalon J1) : si le FDT
+contient un nœud `simplefb`/`framebuffer`, l'écran (barre de titre, menu d'étapes,
+panneau de description, barre de statut) est rendu en texte 5×7 sur le framebuffer et
+reste affiché ~15 s avant le reset PSCI ; dans tous les cas, le même texte est
+journalisé en clés `ui_*` (et `fb_*` décrit le nœud framebuffer trouvé). C'est un shell :
+aucune fonction derrière l'interface n'est implémentée et rien n'est écrit sur disque.
+Affichage effectif sur Tarkin : `[THÉORIQUE]` tant qu'un nœud simplefb passé par
+depthcharge n'a pas été observé dans le journal.
 
 L'adresse de chargement **doit** correspondre à celle utilisée par l'empaquetage
 FIT/vboot (voir `docs/BOOT_PROCESS.md` §4). `0x40080000` est un espace réservé qui n'a

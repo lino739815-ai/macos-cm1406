@@ -6,11 +6,25 @@ possible depuis l'environnement de développement — voir plus bas).
 
 | Fichier | Taille | SHA-256 |
 |---|---:|---|
-| `cm1406-j1-usb.img.xz` | 45 Ko | voir `cm1406-j1-usb.img.sha256` |
-| `kernel.bin` | 80 Ko | voir `kernel.bin.sha256` |
-| `stage0.itb` | 6,7 Ko | voir `stage0.itb.sha256` |
+| `cm1406-j1-usb.img.xz` | ~50 Ko | voir `cm1406-j1-usb.img.sha256` |
+| `kernel.bin` | ~92 Ko | voir `kernel.bin.sha256` |
+| `stage0.itb` | ~20 Ko | voir `stage0.itb.sha256` |
+
+Le payload (stage0 + shell d'interface d'installation J1, fonctions absentes)
+affiche l'écran « INSTALLER CM1406 » sur le framebuffer simplefb décrit dans le
+FDT quand depthcharge en passe un ; sinon le même texte part dans le journal
+(clés `ui_*`). Ce n'est **pas** macOS.
 
 ## Utilisation
+
+**Étape 0 — flags crossystem sur le CM1406 (indispensable, une fois)** —
+sans eux, depthcharge refuse un noyau USB signé dev (écran d'erreur) :
+
+```sh
+sudo crossystem dev_boot_signed_only=0
+sudo crossystem dev_boot_usb=1        # si inconnu : dev_boot_external=1
+crossystem dev_boot_usb dev_boot_signed_only   # doit afficher « 1 » puis « 0 »
+```
 
 ```sh
 xz -d cm1406-j1-usb.img.xz          # -> cm1406-j1-usb.img (256 Mio, GPT ChromeOS)
@@ -20,14 +34,14 @@ sudo dd if=cm1406-j1-usb.img of=/dev/sdX bs=4M status=progress
 ```
 
 CM1406 en mode développeur, clé insérée, Ctrl+U au boot. Protocole complet :
-`docs/PROTOCOLE_TEST_USB.md`. L'image contient le blob vboot signé
-(`kernel.bin`, clés dev publiques ChromeOS, `--flags 0`) du payload stage0 J1 —
-**pas** macOS.
+`docs/PROTOCOLE_TEST_USB.md`.
 
 Statuts honnêtes : format et signatures `[DÉMONTRÉ]` (signatures body/preamble
 re-vérifiées par OpenSSL CLI ; blob extrait de KERN-A identique octet pour octet) ;
 acceptation par depthcharge `[THÉORIQUE]` tant que l'essai n'a pas été fait sur un
-CM1406 réel. Régénération : `tools/installer/mk_fit.py` + `sign_offdevice.py` +
+CM1406 réel avec les flags ci-dessus ; affichage simplefb `[THÉORIQUE]` tant qu'un
+nœud framebuffer passé par depthcharge n'a pas été observé dans le journal.
+Régénération : `tools/installer/mk_fit.py` + `sign_offdevice.py` +
 `mk_usb_image.py` (voir `docs/PROTOCOLE_TEST_USB.md` §3bis).
 
 ## Assets de la Release GitHub

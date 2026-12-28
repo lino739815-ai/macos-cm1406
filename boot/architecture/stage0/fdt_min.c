@@ -224,6 +224,173 @@ void fdt_root_cells(const void *blob, uint32_t *address_cells, uint32_t *size_ce
     }
 }
 
+static int name_is(const char *a, const char *b)
+{
+    while (*a && *b) {
+        if (*a != *b)
+            return 0;
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+static int name_has_prefix(const char *a, const char *prefix)
+{
+    while (*prefix) {
+        if (*a != *prefix)
+            return 0;
+        ++a;
+        ++prefix;
+    }
+    return 1;
+}
+
+struct fb_node_state {
+    int matched;
+    int has_reg;
+    uint32_t reg_off;
+    uint32_t reg_len;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride;
+    int has_dims;
+    const char *format;
+};
+
+int fdt_framebuffer(const void *blob, struct fdt_framebuffer *out)
+{
+    const uint8_t *b = base_of(blob);
+    uint32_t off_struct = rd32(b + 8);
+    uint32_t off_strings = rd32(b + 12);
+    uint32_t size_struct = rd32(b + 36);
+    uint32_t total = rd32(b + 4);
+    uint32_t a_cells = 2, s_cells = 2;
+    struct fb_node_state st[MAX_DEPTH];
+    int depth = 0;
+    uint32_t pos = off_struct;
+    uint32_t end = off_struct + size_struct;
+
+    if (!out || !fdt_ok(blob, total) || end > total)
+        return 0;
+
+    fdt_root_cells(blob, &a_cells, &s_cells);
+
+    while (pos + 4u <= end) {
+        uint32_t tok = rd32(b + pos);
+        pos += 4u;
+
+        if (tok == TOK_BEGIN) {
+            const char *nm = (const char *)(b + pos);
+            if (depth < MAX_DEPTH) {
+                struct fb_node_state *s = &st[depth];
+                s->matched = name_has_prefix(nm, "framebuffer");
+                s->has_reg = 0;
+                s->reg_off = 0;
+                s->reg_len = 0;
+                s->width = 0;
+                s->height = 0;
+                s->stride = 0;
+                s->has_dims = 0;
+                s->format = 0;
+            }
+            ++depth;
+            while (pos < end && b[pos] != 0)
+                ++pos;
+            pos = align4u(pos + 1u);
+        } else if (tok == TOK_END_NODE) {
+            if (depth <= 0)
+                return 0;
+            --depth;
+            if (depth < MAX_DEPTH && st[depth].matched) {
+                struct fb_node_state *s = &st[depth];
+                uint64_t base = 0, size = 0;
+                int ok = 0;
+                if (s->has_reg) {
+                    uint32_t need = (a_cells + s_cells) * 4u;
+                    if (s->reg_len >= need) {
+                        for (uint32_t i = 0; i < a_cells; ++i)
+                            base = (base << 32) | rd32(b + s->reg_off + i * 4u);
+                        for (uint32_t i = 0; i < s_cells; ++i)
+                            size = (size << 32) |
+                                   rd32(b + s->reg_off + (a_cells + i) * 4u);
+                        ok = 1;
+                    }
+                }
+                out->reg_base = base;
+                out->reg_size = size;
+                out->has_reg = ok;
+                out->width = s->width;
+                out->height = s->height;
+                out->stride = s->stride;
+                out->has_size =
+                    s->has_dims && s->width && s->height && s->stride;
+                out->format[0] = '\0';
+                if (s->format) {
+                    uint32_t i = 0;
+                    while (i < sizeof(out->format) - 1u && s->format[i]) {
+                        out->format[i] = s->format[i];
+                        ++i;
+                    }
+                    out->format[i] = '\0';
+                }
+                return 1;
+            }
+        } else if (tok == TOK_PROP) {
+            uint32_t len, name_off;
+            if (pos + 8u > end)
+                return 0;
+            len = rd32(b + pos);
+            name_off = rd32(b + pos + 4u);
+            pos += 8u;
+            if (pos + len > end)
+                return 0;
+            if (depth >= 1 && depth <= MAX_DEPTH) {
+                struct fb_node_state *s = &st[depth - 1];
+                const char *name = (const char *)(b + off_strings + name_off);
+                if (name_is(name, "compatible")) {
+                    const char *p = (const char *)(b + pos);
+                    uint32_t consumed = 0;
+                    while (consumed < len) {
+                        if (str_has(p, "simplefb")) {
+                            s->matched = 1;
+                            break;
+                        }
+                        uint32_t l = 0;
+                        while (consumed + l < len && p[l])
+                            ++l;
+                        consumed += l + 1u;
+                        p += l + 1u;
+                    }
+                } else if (name_is(name, "reg")) {
+                    s->has_reg = 1;
+                    s->reg_off = pos;
+                    s->reg_len = len;
+                } else if (name_is(name, "width") && len >= 4u) {
+                    s->width = rd32(b + pos);
+                    s->has_dims = 1;
+                } else if (name_is(name, "height") && len >= 4u) {
+                    s->height = rd32(b + pos);
+                    s->has_dims = 1;
+                } else if (name_is(name, "line-length") && len >= 4u) {
+                    s->stride = rd32(b + pos);
+                    s->has_dims = 1;
+                } else if (name_is(name, "format") && len >= 1u) {
+                    s->format = (const char *)(b + pos);
+                }
+            }
+            pos = align4u(pos + len);
+        } else if (tok == TOK_NOP) {
+            continue;
+        } else if (tok == TOK_END) {
+            break;
+        } else {
+            return 0;
+        }
+    }
+    return 0;
+}
+
 int fdt_model(const void *blob, char *dst, uint32_t dst_size)
 {
     const uint8_t *b = base_of(blob);
