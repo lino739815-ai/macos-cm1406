@@ -83,6 +83,22 @@ Le script ne fait qu'**lire** la partition kernel interne et copier
 `[DÉMONTRÉ — tiers]` ; notre rootfs/UI `[EXPÉRIMENTAL]` ; console texte après
 switch_root `[THÉORIQUE]` tant que non essayée.
 
+### Méthode C (PC quelconque, ex. Windows) — `.bat` → `.img`
+
+La Méthode A reste la référence, mais le `.img` peut aussi se construire
+depuis n'importe quel PC : double-clic sur `tools/windows/build.bat`
+(Python 3 requis, internet + ≈ 10 Go libres la première fois). Le script
+télécharge l'image officielle de restauration ChromeOS du CM1406 (board
+`TARKIN`, serveurs Google, md5 vérifié), re-signe son noyau stock en Python
+pur (équivalent `futility --repack --flags 0`), en extrait `busybox`,
+modules et firmwares correspondants (lecteur ext4 pur Python), et produit
+**`cm1406-shell.img`** (p1 noyau vérifié dans l'image + p2 rootfs ext2 écrit
+en Python pur), à flasher ensuite (Etcher/Rufus/dd) puis Ctrl+U comme en
+Méthode A. Détails et dépannage : `tools/windows/README.md`. Statut :
+pipeline couvert par tests unitaires (repack croisé avec `sign_offdevice`,
+ext4/ext2, bout-en-bout synthétique) ; le `.img` produit `[EXPÉRIMENTAL]`
+tant qu'il n'a pas démarré sur un vrai CM1406.
+
 ### Méthode B (expérimentale — essai matériel négatif) — FIT stage0 sec
 
 > ⚠️ Premier essai réel : depthcharge a répondu « no valid image detected ».

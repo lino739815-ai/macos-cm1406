@@ -113,7 +113,15 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
   (tourne sur le CM1406 — le binaire stock est lu sur la machine, jamais committé ni
   emporté). Son livrable est **toujours un fichier `.img`** flashable (GPT : p1 =
   noyau stock re-signé relu et vérifié dans l'image, p2 = rootfs) ; le flashage de
-  la clé est une étape séparée (`dd`/Etcher/Rufus, ou `--device` en une passe). Le rootfs démarre sur un shell interactif busybox (`cm1406:~#`) : les
+  la clé est une étape séparée (`dd`/Etcher/Rufus, ou `--device` en une passe).
+  Variante tout-PC : `tools/windows/build.bat` (double-clic Windows) télécharge
+  l'image de restauration officielle (board `TARKIN`, md5 vérifié), re-signe le
+  noyau stock en Python pur (repack équivalent à futility, vérifié de façon
+  croisée avec `sign_offdevice`) et extrait busybox/modules/firmware du rootfs
+  recovery (lecteur ext4 pur Python ; p2 écrite par un writer ext2 pur Python)
+  pour produire le même `.img` — rien de Google n'est committé, tout est
+  téléchargé au build. Le rootfs démarre sur un shell interactif busybox
+  (`cm1406:~#`) : les
   modules stock y sont chargés via le vrai kmod copié par le builder (depmod au
   build, comme le service `tarkin-modules` de NixOS décompresse + `depmod -a` au
   boot) — c'est la condition pour avoir écran (fbcon) et clavier ; l'installation
