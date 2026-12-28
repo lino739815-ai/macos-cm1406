@@ -14,7 +14,8 @@ exécuté** sur un CM1406. Il ne doit donc être présenté nulle part comme fon
    * UART **déjà configuré par le firmware** (aucun baud n'est programmé : hypothèse
      explicite, voir plus bas),
    * sinon la **fin** de la région `ramoops` (relisible par ChromeOS via
-     `/sys/fs/pstore`) ;
+     `/sys/fs/pstore`) — sur CM1406, cette zone survit à un redémarrage à chaud (un appui long
+     sur Power l'efface), déjà observé sur matériel par un projet tiers (`docs/INSTALLER_USB.md` §3) ;
 4. redémarre par PSCI (`SYSTEM_RESET`), conduit `smc` par défaut.
 
 ## Ce que ce payload ne fait pas
@@ -76,15 +77,17 @@ END
 | Champ | Verrou | Lecture |
 |---|---|---|
 | `current_el` | V1 | `2` ⇒ un shim EL2 est possible ; `1` ⇒ patchs EL1 seulement |
-| `id_aa64isar1` bits PAC (bits 11:8) | — | `0` ⇒ PAC absent ⇒ patch des sites PAC |
-| `id_aa64isar0` bits FlagM (bits 55:52) | — | `0` ⇒ émulation FlagM nécessaire (déjà écrite par Pectin) |
-| `id_aa64mmfr0` bits 23:20 | V3 | `1` ⇒ granule 16 K supporté par le CPU (nécessaire, non suffisant) |
+| `id_aa64isar1` PAC : `APA` [7:4] / `API` [11:8] | — | les deux à `0` ⇒ PAC absent ⇒ patch des sites PAC |
+| `id_aa64isar0` FlagM : `TS` [55:52] | — | `0b0000` ⇒ émulation FlagM nécessaire (déjà écrite par Pectin) ; `0b0001`/`0b0010` ⇒ présent |
+| `id_aa64mmfr0` bits 23:20 (`TGran16`) | V3 | `0b0001`/`0b0010` ⇒ granule 16 K supporté par le CPU (nécessaire, non suffisant) ; `0b0000` ⇒ non supporté |
 | `irq_controller` | V2 | `arm,gic-v3` ⇒ code GICv3 à écrire |
 | `memory_base/size` | — | base du modèle mémoire du futur `boot_args` |
 
 ## Comment l'exécuter (procédure, non testée ici)
 
-1. construire l'image FIT/vboot contenant `stage0.bin` + le DTB Tarkin ;
+1. construire le FIT (`tools/installer/mk_fit.py --payload stage0.bin --dtb <dtb Tarkin>`), le
+   signer **sur la machine** (`tools/installer/sign-kernel.sh`, voir `docs/INSTALLER_USB.md` §5
+   phase A), puis l'image USB (`tools/installer/mk_usb_image.py --payload <blob signé>`) ;
 2. écrire cette image sur une **clé USB** (jamais sur l'eMMC) ;
 3. mode développeur, `crossystem dev_boot_usb=1 dev_boot_signed_only=0` ;
 4. démarrer, `Ctrl+U` ;
