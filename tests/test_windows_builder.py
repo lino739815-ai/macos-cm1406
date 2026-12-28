@@ -121,6 +121,18 @@ class TestVbootRepack(unittest.TestCase):
         with self.assertRaises(vboot.VbootError):
             vboot.parse_and_verify(bytes(new_blob))
 
+    def test_unknown_old_algorithm_still_repacks(self) -> None:
+        # Recovery/MP stock blobs use RSA8192 keys (alg 8 in the wild):
+        # signature verification of the OLD blob must not block repacking.
+        patched = bytearray(self.old_blob)
+        struct.pack_into("<I", patched, 80 + 16, 8)  # data-key algorithm = 8
+        with self.assertRaises(vboot.VbootError):
+            vboot.parse_and_verify(bytes(patched))
+        new_blob = vboot.repack_blob(bytes(patched), self.kb_dev,
+                                     self.priv_dev, self.new_cmdline)
+        vboot.parse_and_verify(new_blob)
+        sign_offdevice.verify_blob(new_blob)
+
     def test_mismatched_devkey_rejected(self) -> None:
         with self.assertRaises(vboot.VbootError):
             vboot.repack_blob(self.old_blob, self.kb_dev, self.priv_stock,

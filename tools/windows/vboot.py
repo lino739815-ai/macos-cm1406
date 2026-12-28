@@ -9,10 +9,10 @@ after the FIT, and re-sign it with the public ChromeOS developer keys
 The blob layout and RSA signing follow upstream vboot (vb1_helper.c /
 2struct.h), reused from tools/installer/sign_offdevice.py (this project):
 keyblock | preamble (116-byte header v2.2 + body signature + preamble
-signature, zero-padded to 64 KiB total) | body. Both signatures are
-verified against the keyblock's public key before returning; the OLD blob
-is also fully verified first, so a parse misunderstanding aborts loudly
-instead of producing a silently corrupt image.
+signature, zero-padded to 64 KiB total) | body. The produced blob's
+signatures are verified against the new keyblock before returning. The
+OLD blob is parsed structurally (its MP key may be RSA8192); implausible
+structure aborts loudly instead of producing a silently corrupt image.
 """
 
 from __future__ import annotations
@@ -38,6 +38,10 @@ ALGORITHMS = {
     3: ("sha1", bytes.fromhex("3021300906052b0e03021a05000410")),
     4: ("sha256", bytes.fromhex("3031300d060960864801650304020105000420")),
     5: ("sha512", bytes.fromhex("3051300d060960864801650304020305000440")),
+    # RSA8192 group (production/MP signing keys, e.g. recovery images):
+    6: ("sha1", bytes.fromhex("3021300906052b0e03021a05000410")),
+    7: ("sha256", bytes.fromhex("3031300d060960864801650304020105000420")),
+    8: ("sha512", bytes.fromhex("3051300d060960864801650304020305000440")),
 }
 
 
@@ -164,34 +168,41 @@ def _pack_signature(sig_offset: int, sig_size: int, data_size: int) -> bytes:
     return struct.pack("<IIIIII", sig_offset, 0, sig_size, 0, data_size, 0)
 
 
-def parse_and_verify(blob: bytes) -> Dict[str, object]:
-    """Verify a kernel blob against the public key inside its own keyblock.
+def parse_preamble(blob: bytes) -> Dict[str, object]:
+    """Structural parse of a kernel blob (no signature verification).
 
-    Returns a dict with the parsed header fields and the body offset/size.
-    Raises VbootError on any mismatch."""
-    kb_size, algorithm, n = parse_keyblock(blob)
+    Works for any data-key algorithm (recovery/MP keys are RSA8192):
+    keyblock_size comes from the keyblock header, the preamble fields by
+    offset. Raises VbootError on implausible/truncated structure. The
+    returned dict also carries "algorithm" when the keyblock parses."""
+    if len(blob) < KEYBLOCK_HEADER_SIZE or blob[:8] != KEYBLOCK_MAGIC:
+        raise VbootError("keyblock: bad magic (expected CHROMEOS keyblock)")
+    kb_size = struct.unpack_from("<I", blob, 16)[0]
+    if kb_size < KEYBLOCK_HEADER_SIZE or kb_size > MAX_BLOB:
+        raise VbootError(f"keyblock: implausible keyblock_size {kb_size}")
     pre = kb_size
     if len(blob) < pre + PREAMBLE_SIZE:
         raise VbootError("blob too small for a kernel preamble")
     (preamble_size, _r0, _psig, _maj, _min, kernel_version, _r1,
      body_load, boot_addr, boot_size, _r2, bodysig,
      _vm_addr, _vm_size, _r3, flags) = struct.unpack_from(HEADER_STRUCT, blob, pre)
-    if preamble_size < PREAMBLE_SIZE:
+    if preamble_size < PREAMBLE_SIZE or pre + preamble_size > len(blob):
         raise VbootError(f"implausible preamble_size {preamble_size}")
     (pre_sig_off, _s0, pre_sig_size, _s1, signed_size,
      _s2) = struct.unpack("<IIIIII", _psig)
     b_off, _b_r, b_size, _b_r2, b_data, _b_r3 = struct.unpack("<IIIIII", bodysig)
     body_start = pre + preamble_size
-    body = blob[body_start:body_start + b_data]
-    if len(body) != b_data:
+    if b_data == 0 or body_start + b_data > len(blob):
         raise VbootError("blob truncated: body extends past end of file")
-    body_sig = blob[pre + b_off:pre + b_off + b_size]
-    if not rsa_verify(body, body_sig, algorithm, n):
-        raise VbootError("body signature does NOT verify")
-    signed = blob[pre:pre + signed_size]
-    pre_sig = blob[pre + pre_sig_off:pre + pre_sig_off + pre_sig_size]
-    if not rsa_verify(signed, pre_sig, algorithm, n):
-        raise VbootError("preamble signature does NOT verify")
+    if not (0 < b_off and b_off + b_size <= preamble_size):
+        raise VbootError("implausible body signature location")
+    if not (0 < pre_sig_off and pre_sig_off + pre_sig_size <= preamble_size):
+        raise VbootError("implausible preamble signature location")
+    algorithm = None
+    try:
+        _sz, algorithm, _n = parse_keyblock(blob)
+    except VbootError:
+        algorithm = None
     return {
         "keyblock_size": kb_size,
         "preamble_size": preamble_size,
@@ -203,7 +214,32 @@ def parse_and_verify(blob: bytes) -> Dict[str, object]:
         "bootloader_address": boot_addr,
         "bootloader_size": boot_size,
         "algorithm": algorithm,
+        "body_sig_offset": b_off,
+        "body_sig_size": b_size,
+        "pre_sig_offset": pre_sig_off,
+        "pre_sig_size": pre_sig_size,
+        "signed_size": signed_size,
     }
+
+
+def parse_and_verify(blob: bytes) -> Dict[str, object]:
+    """parse_preamble + verify both signatures with the blob's own key."""
+    info = parse_preamble(blob)
+    if info["algorithm"] is None:
+        raise VbootError("unsupported data key algorithm in keyblock")
+    _sz, algorithm, n = parse_keyblock(blob)
+    pre = info["keyblock_size"]
+    body = blob[info["body_offset"]:info["body_offset"] + info["body_size"]]
+    body_sig = blob[pre + info["body_sig_offset"]:
+                    pre + info["body_sig_offset"] + info["body_sig_size"]]
+    if not rsa_verify(body, body_sig, algorithm, n):
+        raise VbootError("body signature does NOT verify")
+    signed = blob[pre:pre + info["signed_size"]]
+    pre_sig = blob[pre + info["pre_sig_offset"]:
+                   pre + info["pre_sig_offset"] + info["pre_sig_size"]]
+    if not rsa_verify(signed, pre_sig, algorithm, n):
+        raise VbootError("preamble signature does NOT verify")
+    return info
 
 
 def repack_blob(old_blob: bytes, keyblock_data: bytes, privkey_data: bytes,
@@ -213,8 +249,10 @@ def repack_blob(old_blob: bytes, keyblock_data: bytes, privkey_data: bytes,
     The body is preserved byte-for-byte except the 4 KiB config (cmdline)
     area located right after the FIT (roundup of the FDT totalsize to
     4 KiB) -- the same surgery futility --repack performs. The result is
-    verified against the new keyblock before being returned."""
-    info = parse_and_verify(old_blob)
+    verified against the new keyblock before being returned. The OLD blob
+    is only parsed structurally: its MP/recovery key (RSA8192) does not
+    need to verify for the body to be preserved and re-signed."""
+    info = parse_preamble(old_blob)
     body = bytearray(old_blob[info["body_offset"]:info["body_offset"] + info["body_size"]])
     if len(body) < 8 or body[:4] != b"\xd0\x0d\xfe\xed":
         raise VbootError("kernel body does not start with an FDT/FIT magic; "
