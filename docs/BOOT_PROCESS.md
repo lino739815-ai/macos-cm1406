@@ -130,11 +130,16 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
   hôte (noyau relu et re-vérifié dans le `.img`) ; le boot sur le CM1406 réel
   reste `[EXPÉRIMENTAL]` tant qu'il n'est pas confirmé. Le rootfs démarre sur
   un shell interactif (`cm1406:~#`) : les
-  Depuis le shell vt2, `install-linux` installe ce système Linux sur la clé
-  USB elle-même (payload embarqué copié en RAM puis overlay de la racine,
-  marqueur `/etc/cm1406-installed`, vérification) — même noyau signé, même
-  layout GPT ; statut `[EXPÉRIMENTAL]` (script + tests côté hôte, boot du
-  système installé non encore confirmé sur le matériel). Les modules stock y
+  Depuis le shell vt2, `install-linux` installe ce système Linux comme
+  `install.sh` installe NixOS — préflight (carte, boot USB, choix du disque
+  USB par sysfs), artefact `system.tar.gz` vérifié par sha256 copié en RAM,
+  sauvegarde du noyau signé, `pivot_root` si la cible est la clé de boot,
+  GPT frais (même layout : p1 KERN-A, p2 ROOT), formatage ext4, noyau copié
+  et vérifié (md5/vbutil), dépaquetage, marqueur `/etc/cm1406-installed`,
+  vérification, reboot proposé ; confirmation explicite (`INSTALLER`).
+  Cible USB uniquement (règle du dépôt) ; statut `[EXPÉRIMENTAL]` (script +
+  tests côté hôte, procédure complète non encore confirmée sur le matériel).
+  Les modules stock y
   sont chargés via le vrai kmod copié par le builder (depmod au
   build, comme le service `tarkin-modules` de NixOS décompresse + `depmod -a` au
   boot) — c'est la condition pour avoir écran (fbcon) et clavier ; l'installation

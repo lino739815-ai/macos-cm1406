@@ -66,8 +66,10 @@ class TestBuilderStatic(unittest.TestCase):
         self.assertIn("CM1406_INSTALL_LINUX_EOF", self.src)
         self.assertIn('"$ROOTFS/usr/local/bin/install-linux.sh"', self.src)
         self.assertIn('"$ROOTFS/etc/cm1406-installer"', self.src)
-        self.assertIn("usr/local/share/cm1406/system", self.src)
-        self.assertIn("tar cf -", self.src)
+        self.assertIn("usr/local/share/cm1406/system.tar.gz", self.src)
+        self.assertIn("sha256sum system.tar.gz", self.src)
+        self.assertIn("cgpt", self.src)
+        self.assertIn("mkfs.ext4", self.src)
         self.assertIn("alias install-linux=", self.src)
 
     def test_crossystem_flags_are_read_only(self) -> None:
@@ -85,8 +87,14 @@ class TestBuilderStatic(unittest.TestCase):
         self.assertIn("EXECUTE needs root", self.src)
         self.assertIn("confirmation mismatch", self.src)
         self.assertIn("DRY-RUN", self.src)
-        # Filesystem formatting lives in the Python helper, never in bash.
-        self.assertNotIn("mkfs", self.src)
+        # Filesystem formatting never happens in host bash: mkfs.ext4 is
+        # only *copied* (by name) for the target-side installer heredoc,
+        # which is stripped here and guarded in test_scripts_safety.py.
+        stripped = re.sub(
+            r"<<'CM1406_INSTALL_LINUX_EOF'\n.*?\nCM1406_INSTALL_LINUX_EOF$",
+            "", self.src, flags=re.S | re.M)
+        self.assertIsNone(re.search(
+            r"(^|[;\n|&]\s*)(?:sudo\s+)?mkfs(\.ext[234])?\s", stripped))
         self.assertIn("mk_rootfs_image.py", self.src)
         self.assertIn("set -euo pipefail", self.src)
         # The deliverable is always a regular .img file, never a device path.

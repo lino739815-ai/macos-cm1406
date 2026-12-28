@@ -30,8 +30,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
+import os
 import shutil
 import struct
+import tarfile
 import sys
 import urllib.parse
 import urllib.request
@@ -64,7 +67,8 @@ DEVKEYS_URL_TEMPLATES = [
 BUSYBOX_APPLETS = ("sh mount umount modprobe insmod rmmod lsmod depmod gzip zcat "
                    "sleep clear tee find ls cat mkdir mknod stty dmesg grep sed awk "
                    "head tail df lsblk blkid mountpoint poweroff reboot halt cp mv rm "
-                   "sync dd tar env hostname uname id date ln touch chmod readlink").split()
+                   "sync dd tar env hostname uname id date ln touch chmod readlink "
+                   "md5sum sha256sum pivot_root").split()
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
@@ -276,7 +280,8 @@ TOOLS = ("mount", "umount", "mknod", "mkdir", "cat", "ls", "find", "uname",
          "dd", "tar", "df", "lsblk", "dmesg", "sync", "env", "hostname",
          "kill", "ps", "poweroff", "reboot", "halt", "gzip", "xargs", "tr",
          "cut", "sort", "wc", "ln", "touch", "basename", "dirname", "date",
-         "id", "chmod", "stty", "clear", "which", "du")
+         "id", "chmod", "stty", "clear", "which", "du", "md5sum", "sha256sum",
+         "readlink", "pivot_root")
 
 
 def _find_binary(fs: extfs.ExtFSReader, name: str):
@@ -290,9 +295,11 @@ def _find_binary(fs: extfs.ExtFSReader, name: str):
     return None
 
 
-def _copy_userland(fs: extfs.ExtFSReader, staging: Path):
+def _copy_userland(fs: extfs.ExtFSReader, staging: Path, extra_only: bool = False):
     """Rootfs without busybox (modern ChromeOS): copy dash + core tools
     and their full ELF library closure from the recovery rootfs itself.
+    extra_only (busybox images): copy only the critical on-target
+    installer binaries (cgpt, mkfs.ext4, vbutil_kernel) + their libs.
     Returns (modes, symlinks, n_tools, n_libs)."""
     modes = {}
     symlinks = {}
@@ -316,39 +323,51 @@ def _copy_userland(fs: extfs.ExtFSReader, staging: Path):
             queue.append(("soname", n))
         return data
 
-    shell_src = None
-    for cand in ("dash", "ash", "sash", "bash"):
-        shell_src = _find_binary(fs, cand)
-        if shell_src:
-            break
-    if not shell_src:
-        raise extfs.ExtFSError("aucun shell (dash/ash/bash) dans le rootfs")
-    shell_name = shell_src.rsplit("/", 1)[-1]
-    store(shell_src, f"bin/{shell_name}")
-    if shell_name != "sh":
-        symlinks["bin/sh"] = shell_name
-    s_interp, s_needed = _elf_interp_and_needed(stored[f"bin/{shell_name}"])
-    log(f"  shell: {shell_src} (interp={s_interp!r}, libs={s_needed})")
-
     n_tools = 0
-    for name in TOOLS:
+    if not extra_only:
+        shell_src = None
+        for cand in ("dash", "ash", "sash", "bash"):
+            shell_src = _find_binary(fs, cand)
+            if shell_src:
+                break
+        if not shell_src:
+            raise extfs.ExtFSError("aucun shell (dash/ash/bash) dans le rootfs")
+        shell_name = shell_src.rsplit("/", 1)[-1]
+        store(shell_src, f"bin/{shell_name}")
+        if shell_name != "sh":
+            symlinks["bin/sh"] = shell_name
+        s_interp, s_needed = _elf_interp_and_needed(stored[f"bin/{shell_name}"])
+        log(f"  shell: {shell_src} (interp={s_interp!r}, libs={s_needed})")
+        for name in TOOLS:
+            src = _find_binary(fs, name)
+            if src and f"bin/{name}" not in stored:
+                store(src, f"bin/{name}")
+                n_tools += 1
+        kmod_src = _find_binary(fs, "kmod")
+        if kmod_src:
+            store(kmod_src, "bin/kmod")
+            for applet in ("insmod", "modprobe", "rmmod", "lsmod", "depmod"):
+                symlinks[f"bin/{applet}"] = "kmod"
+                modes.pop(f"bin/{applet}", None)
+            log("  suite kmod: binaire kmod + liens insmod/modprobe/depmod/...")
+        else:
+            for name in ("insmod", "modprobe", "rmmod", "lsmod", "depmod"):
+                src = _find_binary(fs, name)
+                if src:
+                    store(src, f"bin/{name}")
+                    n_tools += 1
+    # Critical on-target installer binaries (both modes): real binaries,
+    # hunted in the recovery rootfs with their library closure.
+    for name in ("cgpt", "vbutil_kernel"):
         src = _find_binary(fs, name)
         if src and f"bin/{name}" not in stored:
             store(src, f"bin/{name}")
             n_tools += 1
-    kmod_src = _find_binary(fs, "kmod")
-    if kmod_src:
-        store(kmod_src, "bin/kmod")
-        for applet in ("insmod", "modprobe", "rmmod", "lsmod", "depmod"):
-            symlinks[f"bin/{applet}"] = "kmod"
-            modes.pop(f"bin/{applet}", None)
-        log("  suite kmod: binaire kmod + liens insmod/modprobe/depmod/...")
-    else:
-        for name in ("insmod", "modprobe", "rmmod", "lsmod", "depmod"):
-            src = _find_binary(fs, name)
-            if src:
-                store(src, f"bin/{name}")
-                n_tools += 1
+    if "bin/mkfs.ext4" not in stored:
+        src = _find_binary(fs, "mkfs.ext4") or _find_binary(fs, "mke2fs")
+        if src:
+            store(src, "bin/mkfs.ext4")
+            n_tools += 1
     n_libs = 0
     while queue:
         kind, val = queue.pop(0)
@@ -374,7 +393,17 @@ def _copy_userland(fs: extfs.ExtFSReader, staging: Path):
                 continue
         if not done:
             log(f"  [!] bibliotheque {val} introuvable dans le rootfs")
-    if n_tools < 8:
+    missing = [n for n in ("cgpt", "mkfs.ext4") if f"bin/{n}" not in stored]
+    if not extra_only:  # busybox provides these as applets
+        for n in ("pivot_root", "sha256sum", "tar", "gzip"):
+            if f"bin/{n}" not in stored:
+                missing.append(n)
+    if missing:
+        raise extfs.ExtFSError(
+            "outils critiques absents du rootfs recovery: " + ", ".join(missing))
+    log("  outils critiques installateur presents: cgpt, mkfs.ext4" +
+        ("" if extra_only else f" (+{n_tools} outils userland)"))
+    if not extra_only and n_tools < 8:
         raise extfs.ExtFSError(f"userland trop pauvre ({n_tools} outils)")
     return modes, symlinks, n_tools, n_libs
 
@@ -412,6 +441,8 @@ def extract_rootfs(recovery_bin: Path, staging: Path) -> dict:
                     bin_dir = staging / "bin"
                     bin_dir.mkdir(parents=True, exist_ok=True)
                     (bin_dir / "busybox").write_bytes(busybox)
+                    tool_modes, _xl, _nt, _nl = _copy_userland(
+                        fs, staging, extra_only=True)
                 else:
                     mode = "userland"
                     tool_modes, extra_links, n_tools, n_libs = \
@@ -587,6 +618,66 @@ def _pick_kver(fs: extfs.ExtFSReader) -> str:
 # ------------------------------------------------------------------ assembly
 
 
+def _build_system_tarball(staging: Path, modes: dict, symlinks: dict) -> Path:
+    """Write usr/local/share/cm1406/system.tar.gz (+ .sha256) from the
+    staging tree — the single verified artifact (like NixOS' rootfs
+    tarball) that the on-target install-linux unpacks onto a freshly
+    partitioned target. Modes come from the plan (host modes are
+    unreliable); symlinks come from the plan map. The share dir itself
+    is excluded (the tarball lives there)."""
+    share_rel = "usr/local/share"
+
+    def _pruned(rel: str) -> bool:
+        return rel == share_rel or rel.startswith(share_rel + "/")
+
+    entries = []  # (arcname, kind, mode, payload path|link target)
+    for dirpath, dirnames, filenames in os.walk(staging):
+        rel_dir = os.path.relpath(dirpath, staging)
+        rel_dir = "" if rel_dir == "." else Path(rel_dir).as_posix()
+        keep = []
+        for d in dirnames:
+            rel = f"{rel_dir}/{d}" if rel_dir else d
+            if _pruned(rel):
+                continue
+            keep.append(d)
+            entries.append((rel, "dir", modes.get(rel, 0o755), None))
+        dirnames[:] = keep
+        for fn in filenames:
+            rel = f"{rel_dir}/{fn}" if rel_dir else fn
+            if _pruned(rel):
+                continue
+            entries.append((rel, "file", modes.get(rel, 0o644), Path(dirpath, fn)))
+    for rel, tgt in symlinks.items():
+        if not _pruned(rel):
+            entries.append((rel, "link", 0o777, tgt))
+    entries.sort(key=lambda e: e[0])
+    share_dir = staging / "usr" / "local" / "share" / "cm1406"
+    share_dir.mkdir(parents=True, exist_ok=True)
+    tar_path = share_dir / "system.tar.gz"
+    with tarfile.open(tar_path, "w:gz", format=tarfile.PAX_FORMAT) as tf:
+        for name, kind, mode, payload in entries:
+            ti = tarfile.TarInfo(name)
+            ti.mtime = 0
+            ti.uid = ti.gid = 0
+            ti.uname = ti.gname = ""
+            ti.mode = mode
+            if kind == "dir":
+                ti.type = tarfile.DIRTYPE
+                tf.addfile(ti)
+            elif kind == "link":
+                ti.type = tarfile.SYMTYPE
+                ti.linkname = payload
+                tf.addfile(ti)
+            else:
+                data = Path(payload).read_bytes()
+                ti.size = len(data)
+                tf.addfile(ti, io.BytesIO(data))
+    digest = hashlib.sha256(tar_path.read_bytes()).hexdigest()
+    (share_dir / "system.tar.gz.sha256").write_text(
+        f"{digest}  system.tar.gz\n", encoding="utf-8")
+    return tar_path
+
+
 def build_staging(staging: Path, symlinks: dict, tool_modes=None,
                   with_busybox: bool = True) -> dict:
     for rel in ("proc", "sys", "dev", "run", "var/log", "etc", "sbin",
@@ -608,30 +699,10 @@ def build_staging(staging: Path, symlinks: dict, tool_modes=None,
         modes.update(tool_modes)
     modes.update({"sbin/init": 0o755, "usr/local/bin/installer.sh": 0o755,
                   "usr/local/bin/install-linux.sh": 0o755})
-    # Installed-system payload: snapshot of the whole staging tree (minus
-    # the share dir itself) under usr/local/share/cm1406/system. The
-    # on-target install-linux script copies it to RAM, then overlays it
-    # onto the root and flips the installer marker. Modes and symlinks
-    # are mirrored under the payload prefix (writer defaults files to
-    # 0644 and records symlinks from the map, not the host).
-    payload_prefix = "usr/local/share/cm1406/system/"
-    payload_tmp = staging.parent / "cm1406-system-payload"
-    if payload_tmp.exists():
-        shutil.rmtree(payload_tmp)
-
-    def _ignore(dirpath, names):
-        if Path(dirpath) == staging / "usr" / "local" and "share" in names:
-            return ["share"]
-        return []
-
-    shutil.copytree(staging, payload_tmp, ignore=_ignore)
-    payload_root = staging / "usr" / "local" / "share" / "cm1406" / "system"
-    payload_root.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(payload_tmp), str(payload_root))
-    for rel, m in list(modes.items()):
-        modes[payload_prefix + rel] = m
-    for rel, tgt in list(merged.items()):
-        merged[payload_prefix + rel] = tgt
+    # Installed-system artifact (NixOS-style): one verified tarball the
+    # on-target install-linux script unpacks onto a fresh partition.
+    tar_path = _build_system_tarball(staging, modes, merged)
+    log(f"  artefact systeme: {tar_path.name} ({tar_path.stat().st_size} octets)")
     return {"symlinks": merged, "modes": modes}
 
 
