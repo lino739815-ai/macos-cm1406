@@ -88,7 +88,7 @@ class ExtFSReader:
 
     def _probe_bases(self, base: int) -> List[int]:
         """Candidate fs-start offsets: superblock magic (0xEF53 little-endian
-        bytes 53 EF) at fs_start+1072. Searches the first 64 MiB at any
+        bytes 53 EF) at fs_start+1024+56. Searches the first 64 MiB at any
         offset (padding/alignment surprises), aligned candidates first;
         full initialization validation rejects false positives."""
         limit = self.max_bytes or (64 * 1024 * 1024)
@@ -101,8 +101,8 @@ class ExtFSReader:
             off = data.find(b"\x53\xef", start)
             if off < 0:
                 break
-            if off >= 1072:
-                cand = base + off - 1072
+            if off >= 1080:
+                cand = base + off - 1080
                 if cand not in out:
                     out.append(cand)
             start = off + 1
@@ -116,10 +116,10 @@ class ExtFSReader:
         sb = f.read(1024)
         if len(sb) < 1024:
             raise ExtFSError("superblock truncated")
-        magic = struct.unpack_from("<H", sb, 48)[0]
+        magic = struct.unpack_from("<H", sb, 56)[0]  # s_magic
         if magic != 0xEF53:
             raise ExtFSError(f"bad ext superblock magic 0x{magic:04x}")
-        incompat = struct.unpack_from("<I", sb, 88)[0]
+        incompat = struct.unpack_from("<I", sb, 96)[0]  # s_feature_incompat
         if incompat & INCOMPAT_INLINE_DATA:
             raise ExtFSError("inline_data ext4 volumes are not supported by this reader")
         self.inodes_count = struct.unpack_from("<I", sb, 0)[0]
@@ -131,8 +131,8 @@ class ExtFSReader:
             raise ExtFSError(f"implausible block size log {log_bs}")
         self.blocks_per_group = struct.unpack_from("<I", sb, 32)[0]
         self.inodes_per_group = struct.unpack_from("<I", sb, 40)[0]
-        rev = struct.unpack_from("<I", sb, 68)[0]
-        self.inode_size = struct.unpack_from("<H", sb, 80)[0] if rev >= 1 else 128
+        rev = struct.unpack_from("<I", sb, 76)[0]  # s_rev_level
+        self.inode_size = struct.unpack_from("<H", sb, 88)[0]  # s_inode_size if rev >= 1 else 128
         if self.inode_size < 128:
             self.inode_size = 128
         self.desc_size = 32
@@ -847,16 +847,16 @@ class Ext2Writer:
             struct.pack_into("<I", sb, 28, 2)
             struct.pack_into("<III", sb, 32,
                              BLOCKS_PER_GROUP, BLOCKS_PER_GROUP, INODES_PER_GROUP)
-            struct.pack_into("<HH", sb, 44, 0, 0xFFFF)     # mnt_count, max (-1)
-            struct.pack_into("<HHHH", sb, 48, 0xEF53, 1, 1, 0)  # magic, state, errors, minor
-            struct.pack_into("<I", sb, 64, 0)              # creator_os = Linux
-            struct.pack_into("<I", sb, 68, 1)              # rev = dynamic
-            struct.pack_into("<IHHH", sb, 76, FIRST_INO, INODE_SIZE, 0, 0)
-            struct.pack_into("<III", sb, 84, 0, 0, 0)      # no ext features (plain ext2)
-            sb[112:112 + len(self.volume_label)] = self.volume_label.encode("ascii")[:16]
+            struct.pack_into("<HH", sb, 52, 0, 0xFFFF)     # mnt_count, max (-1)
+            struct.pack_into("<HHHH", sb, 56, 0xEF53, 1, 1, 0)  # magic, state, errors, minor
+            struct.pack_into("<I", sb, 72, 0)              # creator_os = Linux
+            struct.pack_into("<I", sb, 76, 1)              # rev_level = dynamic
+            struct.pack_into("<IHH", sb, 84, FIRST_INO, INODE_SIZE, 0)  # first_ino, inode_size, block_group_nr
+            struct.pack_into("<III", sb, 92, 0, 0, 0)      # feature compat/incompat/ro_compat: plain ext2
+            sb[120:120 + len(self.volume_label)] = self.volume_label.encode("ascii")[:16]
             for g in range(groups):
                 copy = bytearray(sb)
-                struct.pack_into("<H", copy, 82, g)
+                struct.pack_into("<H", copy, 90, g)  # s_block_group_nr in backup sb
                 out.seek(group_block0[g] * BLOCK_SIZE + 1024)
                 out.write(bytes(copy))
             out.flush()
