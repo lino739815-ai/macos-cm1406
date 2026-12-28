@@ -85,6 +85,10 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
   payload — approche plus lourde, à n'envisager qu'en cas d'échec.
 * Outils : `futility`/`vboot_reference` (ChromeOS) pour l'enveloppe ; construction du FIT à écrire
   (`boot/` — statut `NOT STARTED`).
+* Paramètres vérifiés sur un CM1406 réel par un projet tiers Linux (voir `docs/INSTALLER_USB.md`
+  §3) : partition noyau de 64 Mio commençant au secteur 8192 (`cgpt -t kernel`, attributs
+  priorité 15 / essais 1), enveloppe signée `futility vbutil_kernel` avec les clés dev de ChromeOS
+  et `--flags 0` — la valeur `0x1` gèle le démarrage sur cette carte. `[DÉMONTRÉ — essais tiers]`
 
 ## 5. Contrat d'entrée vers XNU (jalon J2)
 

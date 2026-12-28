@@ -33,6 +33,7 @@ accéléré sur macOS ARM64. Ce qui reste utile et réversible : **mesurer la pl
 | [`docs/PROJECT_COMPARISON.md`](docs/PROJECT_COMPARISON.md) | Pectin vs Anathema vs Tarkin, verdicts `REUTILISABLE`/`ADAPTABLE`/`INCOMPATIBLE`/`NON VERIFIE` |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | architecture cible et organisation du dépôt |
 | [`docs/BOOT_PROCESS.md`](docs/BOOT_PROCESS.md) | chaîne coreboot/depthcharge, FIT/vboot, protocole de test |
+| [`docs/INSTALLER_USB.md`](docs/INSTALLER_USB.md) | clé USB bootable CM1406 éprouvée sur Linux (codebutnotnerd) et transposition honnête vers un installateur macOS |
 | [`docs/GRAPHICS.md`](docs/GRAPHICS.md) | Mali-G57, framebuffer → Metal, pourquoi c'est bloqué |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | jalons J0–J6, statuts, critères d'arrêt |
 | [`docs/etude-portage-macos-cm1406.md`](docs/etude-portage-macos-cm1406.md) | analyse détaillée de départ (document de travail) |

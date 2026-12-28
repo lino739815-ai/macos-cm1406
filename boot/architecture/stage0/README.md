@@ -14,7 +14,8 @@ exécuté** sur un CM1406. Il ne doit donc être présenté nulle part comme fon
    * UART **déjà configuré par le firmware** (aucun baud n'est programmé : hypothèse
      explicite, voir plus bas),
    * sinon la **fin** de la région `ramoops` (relisible par ChromeOS via
-     `/sys/fs/pstore`) ;
+     `/sys/fs/pstore`) — sur CM1406, cette zone survit à un redémarrage à chaud (un appui long
+     sur Power l'efface), déjà observé sur matériel par un projet tiers (`docs/INSTALLER_USB.md` §3) ;
 4. redémarre par PSCI (`SYSTEM_RESET`), conduit `smc` par défaut.
 
 ## Ce que ce payload ne fait pas

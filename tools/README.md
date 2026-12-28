@@ -12,6 +12,7 @@ observent la machine, ils ne la modifient pas.
 | `device-tree/extract_dtb.py` | Python 3 (stdlib) | extrait les DTB d'une image (recovery ChromeOS, blob noyau) — sans toucher à la machine | `tests/test_extract_dtb.py` |
 | `hardware-info/collect.sh` | bash | inventaire ChromeOS lecture seule, identifiants masqués | `tests/test_scripts_safety.py` |
 | `diagnostics/journal.py` | Python 3 (stdlib) | parse un journal `MMAC1` de stage0 et note les verrous V1–V4 (lecture seule, hors machine) | `tests/test_journal.py` |
+| `installer/mk_usb_image.py` | Python 3 (stdlib) | construit une image USB brute au layout GPT ChromeOS de la clé CM1406 (gabarit **non signé**, payload optionnel) + sidecar SHA-256 ; n'écrit jamais de périphérique | `tests/test_mk_usb_image.py` |
 
 ## Utilisation
 
