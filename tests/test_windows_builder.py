@@ -438,5 +438,69 @@ class TestEndToEndSynthetic(unittest.TestCase):
                     fs.read_bytes("/lib/firmware/mt7925/fw.bin"), b"FIRMWARE")
 
 
+def build_merged_usr_ext4(path: Path) -> None:
+    """Minimal ext4 with merged-/usr layout: /bin -> usr/bin symlink."""
+    bs = 4096
+    total_blocks = 64
+    img = bytearray(total_blocks * bs)
+    sb = 1024
+    struct.pack_into("<I", img, sb + 0, 16)
+    struct.pack_into("<I", img, sb + 4, total_blocks)
+    struct.pack_into("<I", img, sb + 24, 2)
+    struct.pack_into("<I", img, sb + 32, 32768)
+    struct.pack_into("<I", img, sb + 40, 16)
+    struct.pack_into("<H", img, sb + 48, 0xEF53)
+    struct.pack_into("<I", img, sb + 68, 1)
+    struct.pack_into("<H", img, sb + 80, 128)
+    struct.pack_into("<I", img, sb + 88, 0x40)
+    struct.pack_into("<III", img, bs, 2, 3, 4)
+    itable = 4 * bs
+
+    def inode(ino, mode, size, flags, blocks512, iblock60):
+        off = itable + (ino - 1) * 128
+        struct.pack_into("<HHI", img, off, mode, 0, size)
+        struct.pack_into("<H", img, off + 26, 1)
+        struct.pack_into("<I", img, off + 28, blocks512)
+        struct.pack_into("<I", img, off + 32, flags)
+        img[off + 40:off + 100] = iblock60
+
+    def extent_iblock(phys):
+        ib = bytearray(60)
+        struct.pack_into("<HHHHI", ib, 0, 0xF30A, 1, 4, 0, 0)
+        struct.pack_into("<IHHI", ib, 12, 0, 1, 0, phys)
+        return bytes(ib)
+
+    img[10 * bs:11 * bs] = _dir_block(
+        [(b".", 2, 2), (b"..", 2, 2), (b"usr", 7, 2), (b"bin", 10, 7)])
+    inode(2, 0o40755, bs, 0x80000, 8, extent_iblock(10))
+    img[11 * bs:12 * bs] = _dir_block(
+        [(b".", 7, 2), (b"..", 2, 2), (b"bin", 8, 2)])
+    inode(7, 0o40755, bs, 0x80000, 8, extent_iblock(11))
+    img[12 * bs:13 * bs] = _dir_block(
+        [(b".", 8, 2), (b"..", 7, 2), (b"busybox", 9, 1)])
+    inode(8, 0o40755, bs, 0x80000, 8, extent_iblock(12))
+    img[13 * bs:13 * bs + 8] = b"BUSYBOX!"
+    inode(9, 0o100755, 8, 0x80000, 8, extent_iblock(13))
+    ib = bytearray(60)
+    ib[:7] = b"usr/bin"
+    inode(10, 0o120777, 7, 0, 0, bytes(ib))
+    path.write_bytes(bytes(img))
+
+
+class TestMergedUsrLookup(unittest.TestCase):
+    def test_symlink_intermediate_components(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            img = Path(tmp) / "merged.img"
+            build_merged_usr_ext4(img)
+            with open(img, "rb") as f:
+                fs = extfs.ExtFSReader(f)
+                self.assertEqual(fs.read_bytes("/bin/busybox"), b"BUSYBOX!")
+                mode, _sz = fs.stat("/bin/busybox")
+                self.assertEqual(mode & extfs.S_IFMT, extfs.S_IFREG)
+                self.assertEqual([n for n, _i, _t in fs.listdir("/bin")],
+                                 ["busybox"])
+                self.assertEqual(fs.readlink("/bin"), "usr/bin")
+
+
 if __name__ == "__main__":
     unittest.main()

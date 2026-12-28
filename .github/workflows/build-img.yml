@@ -31,7 +31,19 @@ jobs:
 
       - name: Build cm1406-shell.img (pure Python, downloads recovery image)
         run: |
-          python3 tools/windows/build_img.py --out cm1406-shell.img
+          set +e
+          python3 tools/windows/build_img.py --out cm1406-shell.img 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            {
+              echo "## Build failed (rc=$rc) -- last log lines"
+              echo '```'
+              tail -60 build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=cm1406 build failed::$(tail -c 2500 build.log | tr '\n' ' ')"
+            exit "$rc"
+          fi
           xz -T0 -6 cm1406-shell.img
           ls -lh cm1406-shell.img.xz
           sha256sum cm1406-shell.img.xz
