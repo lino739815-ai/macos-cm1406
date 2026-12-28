@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import shutil
+import struct
 import sys
 import urllib.parse
 import urllib.request
@@ -350,6 +351,14 @@ def _dump_probe(recovery_bin: Path, parts) -> None:
                     log(f"diag listdir {probe_path}: {names}")
                 except Exception as exc:  # noqa: BLE001
                     log(f"diag listdir {probe_path}: ECHEC {exc}")
+            root_ino = fs.read_inode(2)
+            log(f"diag racine: flags=0x{root_ino.flags:x} taille={root_ino.size} "
+                f"kind=0o{root_ino.kind:o}")
+            for bi, blk in enumerate(fs._data_blocks(root_ino)[:6]):
+                ino0, rec0 = struct.unpack_from("<IH", blk, 0)
+                parsed = fs._parse_dir_block(blk, 0)
+                log(f"diag bloc{bi}: ino0={ino0} rec0={rec0} "
+                    f"entrees={len(parsed)} tete={blk[:16].hex()}")
             for probe_path in ("/bin/busybox", "/usr/bin/busybox"):
                 try:
                     mode, size = fs.stat(probe_path)
