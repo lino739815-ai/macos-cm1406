@@ -85,7 +85,7 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
   payload — approche plus lourde, à n'envisager qu'en cas d'échec.
 * Outils : `futility`/`vboot_reference` (ChromeOS) pour l'enveloppe ; construction du FIT :
   `tools/installer/mk_fit.py` (`DEVELOPMENT`, structure vérifiée par `tests/test_mk_fit.py` ;
-  acceptation d'un « kernel » non-Linux toujours `[THÉORIQUE]`).
+  acceptation d'un « kernel » non-Linux : `[RÉFUTÉ]` au premier essai matériel, voir ci-dessous).
 * Signature hors appareil `[EXPÉRIMENTAL]` : `tools/installer/sign_offdevice.py` produit la
   même enveloppe que `futility vbutil_kernel --pack` (keyblock + preamble v2.2 + signatures
   RSA-SHA256, `--flags 0`, padding 64 Kio) en Python stdlib, avec les clés dev publiques
@@ -103,6 +103,15 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
   le même texte en clés `ui_*` — l'affichage effectif reste `[THÉORIQUE]` tant que le
   nœud simplefb de depthcharge/Tarkin n'est pas observé. Le DTB synthétique de test porte
   le compatible de carte `google,tarkin` (matching depthcharge) ; l'arbre reste minimal.
+* Premier essai matériel du FIT stage0 `[RÉFUTÉ en l'état]` : depthcharge a répondu
+  « no valid image detected » (cause exacte non isolée : flags crossystem et/ou
+  exigences FIT de depthcharge — vrai noyau Linux + FDT de carte appariés).
+  Voie adoptée : **noyau ChromeOS stock re-signé** (`futility vbutil_kernel --repack
+  --flags 0`, initramfs interne de ChromeOS conservé, racine sur p2 via
+  `root=PARTUUID=%U/PARTNROFF=1`), méthode prouvée sur cette carte par
+  `boot-nixos-on-cm1406` ; outil du projet : `tools/installer/build-usb-on-device.sh`
+  (tourne sur le CM1406 — le binaire stock est lu sur la machine, jamais committé ni
+  emporté). Le payload stage0 bare-metal reste une référence J1, plus la voie de boot.
 * Paramètres vérifiés sur un CM1406 réel par un projet tiers Linux (voir `docs/INSTALLER_USB.md`
   §3) : partition noyau de 64 Mio commençant au secteur 8192 (`cgpt -t kernel`, attributs
   priorité 15 / essais 1), enveloppe signée `futility vbutil_kernel` avec les clés dev de ChromeOS

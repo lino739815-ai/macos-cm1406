@@ -45,6 +45,38 @@ C'est le réglage qu'applique l'installeur de `boot-nixos-on-cm1406`
 (`tarkin_enable_usb_boot` dans son `install.sh`) sur cette même carte. Restauration en
 fin d'essai : voir §6 / rollback (`dev_boot_usb=0 dev_boot_signed_only=1`).
 
+### Méthode A (recommandée) — kernel ChromeOS stock re-signé, construit sur la machine
+
+Le premier essai matériel de la méthode B (FIT stage0 sec) a été refusé par depthcharge
+(« no valid image detected »). La voie qui boote sur cette carte — celle de
+`boot-nixos-on-cm1406` — reprend le **noyau ChromeOS stock** de la machine, re-signé avec
+les clés dev (`futility --repack --flags 0`, initramfs interne conservé), et l'interface
+tourne dans un rootfs minimal sur la partition 2 de la clé. Outil :
+`tools/installer/build-usb-on-device.sh` (un seul fichier) :
+
+1. Copier `build-usb-on-device.sh` dans Downloads du CM1406 (mode développeur).
+2. Dry-run (ne touche à rien) : `sudo bash build-usb-on-device.sh` — relire le plan affiché.
+3. Brancher la clé USB externe (≥ 8 Go), puis exécuter :
+   `sudo bash build-usb-on-device.sh --execute /dev/sdX`
+   (remplacer `sdX` par la clé ; taper le chemin exact pour confirmer l'effacement).
+   Le script vérifie les flags de l'étape 0 en lecture seule avant toute écriture
+   (aucun script du repo ne les modifie automatiquement — règle de sécurité).
+4. Éteindre, clé insérée, Ctrl+U. L'écran d'installation J1 s'affiche en texte :
+   choix 1-4 = stubs (« fonction non implémentée »), choix 5 = redémarrer.
+   Journal de session : partition 2 de la clé, `/var/log/installer-boot.log`.
+
+Le script ne fait qu'**lire** la partition kernel interne et copier
+`/lib/modules` + `/lib/firmware` vers la clé ; seule la clé nommée est écrite
+(+ flags crossystem, restaurables — rollback §6). Statut : méthode kernel-stock
+`[DÉMONTRÉ — tiers]` ; notre rootfs/UI `[EXPÉRIMENTAL]` ; console texte après
+switch_root `[THÉORIQUE]` tant que non essayée.
+
+### Méthode B (expérimentale — essai matériel négatif) — FIT stage0 sec
+
+> ⚠️ Premier essai réel : depthcharge a répondu « no valid image detected ».
+> Ne pas utiliser cette méthode pour booter ; conservée pour référence (payload
+> bare-metal J1, si l'acceptation FIT de depthcharge est un jour comprise).
+
 ### Étape 1 — Préparer la clé sur le PC (revue par les yeux, pas à l'aveugle)
 
 ```sh
