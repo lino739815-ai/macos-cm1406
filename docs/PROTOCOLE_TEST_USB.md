@@ -66,6 +66,29 @@ bash sign-kernel.sh --fit ~/MyFiles/Downloads/stage0.itb --out /var/tmp/kernel.b
 Contrôles intégrés : clés dev présentes, taille ≤ 64 Mio, `vbutil_kernel --verify`.
 Le script n'écrit que le fichier `--out` ; il refuse les chemins `/dev/*`.
 
+### Étape 3bis — (Alternative) signer **hors appareil**, sur le PC
+
+`tools/installer/sign_offdevice.py` réimplémente en Python (stdlib uniquement) le
+sous-ensemble de `futility vbutil_kernel --pack` nécessaire ici, à partir des clés dev
+**publiques** de ChromeOS (`/usr/share/vboot/devkeys/` sur un Chromebook, ou le dépôt
+`coreboot/vboot` → `tests/devkeys/`) :
+
+```sh
+python3 tools/installer/sign_offdevice.py \
+  --fit stage0.itb \
+  --keyblock /chemin/kernel.keyblock \
+  --signprivate /chemin/kernel_data_key.vbprivk \
+  --out kernel.bin            # ajoute --force pour écraser
+```
+
+Le blob produit (keyblock 1208 o + preamble paddé à 64 Kio + body 16 Kio pour le FIT
+stage0 de la release) est auto-vérifié avant écriture ; il a été contre-vérifié avec le
+CLI OpenSSL (`openssl dgst -sha256 -verify`, body et preamble : `Verified OK`).
+C'est la même enveloppe que `futility` produit (`--flags 0`, padding 65536).
+Reste **[THÉORIQUE]** : que depthcharge accepte notre entrée FIT non-Linux — seul l'essai
+sur le CM1406 le tranchera (étape 5). Les clés dev ne sont jamais committées ni embarquées ;
+elles sont fournies par chemin au moment de l'exécution.
+
 ### Étape 4 — Recomposer l'image avec le blob signé, sur le PC
 
 ```sh
