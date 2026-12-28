@@ -248,13 +248,17 @@ def find_stock_kernel(recovery_bin: Path, keys_dir: Path) -> bytes:
             f.seek(part["first_lba"] * gpt.SECTOR)
             blob = f.read(size)
             try:
-                info = vboot.parse_and_verify(blob)
+                # Structural parse only: MP/recovery keys are RSA8192 and
+                # need not verify for the body to be repacked.
+                info = vboot.parse_preamble(blob)
             except Exception as exc:  # noqa: BLE001 - try next slot
                 errors.append(f"p{part['index']}: {exc}")
                 continue
             trimmed = blob[:info["body_offset"] + info["body_size"]]
+            alg_txt = (f"alg {info['algorithm']}" if info["algorithm"] is not None
+                       else "alg MP/inconnu")
             log(f"  noyau stock: partition {part['index']} ({part['name']}), "
-                f"{len(trimmed)} octets, version noyau vboot {info['kernel_version']}")
+                f"{len(trimmed)} octets, version noyau vboot {info['kernel_version']}, {alg_txt}")
             new_blob = vboot.repack_blob(trimmed, kb, priv, CMDLINE.encode("ascii"))
             log(f"  noyau re-signe (cles dev, flags 0): {len(new_blob)} octets, "
                 f"signatures verifiees")
