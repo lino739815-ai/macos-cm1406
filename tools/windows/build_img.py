@@ -272,6 +272,10 @@ def extract_rootfs(recovery_bin: Path, staging: Path) -> dict:
     errors = []
     with open(recovery_bin, "rb") as f:
         parts = gpt.read_partitions(f)
+        log("  table GPT de l'image de recovery:")
+        for part in parts:
+            log(f"    p{part['index']} {part['name']} type={part['type_guid']} "
+                f"first_lba={part['first_lba']} sectors={part['sectors']}")
         for part in parts:
             if part["type_guid"] != gpt.TYPE_CHROMEOS_ROOTFS:
                 continue
