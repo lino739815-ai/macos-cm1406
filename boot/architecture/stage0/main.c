@@ -11,7 +11,8 @@
  *
  * It does NOT: load a kernel, write to storage, touch the firmware, or enable anything.
  *
- * Status: DEVELOPMENT. Never compiled for this target, never executed on this machine.
+ * Status: DEVELOPMENT. Host-compiled with zig cc (generic aarch64-freestanding;
+ * see README.md); never executed on this machine.
  * See README.md.
  */
 

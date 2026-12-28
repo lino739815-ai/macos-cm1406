@@ -29,11 +29,16 @@ _start:
  */
     .global psci_system_reset
 psci_system_reset:
-    mov     x0, #0x84000009          /* PSCI 0.2 SYSTEM_RESET */
+    /* PSCI 0.2 SYSTEM_RESET (0x84000009), loaded as movz+movk so this file
+     * assembles with both GNU as and LLVM-as (a bare mov with a 32-bit
+     * immediate is not a single encodable instruction). SMC/HVC are encoded
+     * with .inst: the mnemonics require an EL3-enabled assembler target. */
+    movz    x0, #0x8400, lsl #16
+    movk    x0, #9
 #ifdef PSCI_CONDUIT_HVC
-    hvc     #0
+    .inst   0xd4000002               /* hvc #0 */
 #else
-    smc     #0
+    .inst   0xd4000003               /* smc #0 */
 #endif
     ret
 

@@ -8,7 +8,8 @@
 #   make LOAD_ADDR=0x40080000   # override the load address
 #   make PSCI_CONDUIT_HVC=1     # if the device tree says method = "hvc"
 #
-# Status: DEVELOPMENT. This has never been built for, or run on, Tarkin.
+# Status: DEVELOPMENT. The GNU path below is untested in the dev environment (no
+# AArch64 gcc there); a zig cc build succeeded instead (see README.md). Never run on Tarkin.
 
 CROSS      ?= aarch64-linux-gnu-
 CC         := $(CROSS)gcc

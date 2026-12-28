@@ -15,6 +15,7 @@ observent la machine, ils ne la modifient pas.
 | `installer/mk_usb_image.py` | Python 3 (stdlib) | construit une image USB brute au layout GPT ChromeOS de la clé CM1406 (gabarit **non signé**, payload optionnel) + sidecar SHA-256 ; n'écrit jamais de périphérique | `tests/test_mk_usb_image.py` |
 | `installer/mk_fit.py` | Python 3 (stdlib) | assemble un FIT non signé (payload stage0 + DTB, hashes SHA-256 intégrés) pour la partition noyau | `tests/test_mk_fit.py` |
 | `installer/sign-kernel.sh` | bash (**sur la machine**) | empaquette et signe le FIT en image vboot via `futility` (clés dev, `--flags 0`) ; dry-run par défaut, `--execute` explicite, fichier seul | `tests/test_scripts_safety.py` |
+| `installer/mk_release_bundle.py` | Python 3 (stdlib) | assemble le kit de test J1 largable en release (gabarit `.img.xz` + FIT stage0 + `SHA256SUMS` + notes honnêtes) | `tests/test_mk_release_bundle.py` |
 
 ## Utilisation
 

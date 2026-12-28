@@ -20,6 +20,7 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 | `test_docs.py` | présence et contenu des livrables | un dépôt qui n'a que des dossiers vides, ou une doc qui prétend un démarrage |
 | `test_scripts_safety.py` | tous les `*.sh` (dont `sign-kernel.sh`) + sources de stage0 | un script capable de flasher, formater, affaiblir le boot vérifié, ou signer sans `--execute` |
 | `test_mk_fit.py` | constructeur de FIT (`tools/installer/mk_fit.py`), relu par le parseur FDT du projet | un FIT mal formé, un hash qui ne correspond pas aux données, un payload accepté trop grand pour la partition noyau |
+| `test_mk_release_bundle.py` | assembleur de kit de release (`tools/installer/mk_release_bundle.py`) | un bundle incomplet, des sommes fausses, ou des notes qui omettent « non signé » / le DTB synthétique |
 | `fdtbuilder.py` | (aide) construction de DTB en mémoire | dépendance à `dtc` ou à un binaire commité |
 
 ## Les tests d'honnêteté
