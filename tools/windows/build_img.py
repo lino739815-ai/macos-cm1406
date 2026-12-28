@@ -283,8 +283,13 @@ def extract_rootfs(recovery_bin: Path, staging: Path) -> dict:
             try:
                 fs = extfs.ExtFSReader(f, base=base,
                                        max_bytes=part["sectors"] * gpt.SECTOR)
+                log(f"  p{part['index']} ({part['name']}): fs lu "
+                    f"(bs={fs.block_size}, blocs={fs.blocks_count}, "
+                    f"inodes={fs.inodes_count})")
                 busybox = _read_busybox(fs)
+                log(f"  p{part['index']}: busybox lu ({len(busybox)} octets)")
                 kver = _pick_kver(fs)
+                log(f"  p{part['index']}: version modules {kver}")
                 if not busybox or not kver:
                     raise extfs.ExtFSError("busybox/modules introuvables")
                 log(f"  racine recovery: partition {part['index']} "
@@ -310,10 +315,12 @@ def extract_rootfs(recovery_bin: Path, staging: Path) -> dict:
                     raise extfs.ExtFSError(f"trop peu de modules extraits ({ko_count})")
                 log(f"  modules: {ko_count} fichiers .ko* extraits (noyau {kver})")
                 if not (mod_dst / "modules.dep").exists():
-                    raise extfs.ExtFSError("modules.dep manquant apres extraction")
+                    log("  [!] modules.dep absent apres extraction; "
+                        "l'init le regenerera avec depmod si kmod est present.")
                 return {"kver": kver, "symlinks": symlinks}
             except Exception as exc:  # noqa: BLE001 - try next ROOT slot
                 errors.append(f"p{part['index']}: {exc}")
+                log(f"  [!] p{part['index']} ({part['name']}) rejete: {exc}")
                 continue
     _dump_probe(recovery_bin, parts)
     raise SystemExit("erreur: aucun rootfs recovery exploitable "
@@ -321,58 +328,34 @@ def extract_rootfs(recovery_bin: Path, staging: Path) -> dict:
 
 
 def _dump_probe(recovery_bin: Path, parts) -> None:
-    """Failure-path diagnostics: identify the actual fs format of the
-    ROOT-A / MINIOS-A partitions (magic bytes + ext-magic scan)."""
-    targets = [p for p in parts if p["type_guid"] == gpt.TYPE_CHROMEOS_ROOTFS][:1]
-    targets += [p for p in parts if p["name"].startswith("MINIOS")][:1]
+    """Failure-path diagnostics (kept short so it fits CI annotations):
+    re-open the first ROOT slot, summarize its superblock and try a
+    couple of directory listings to localize the reader failure."""
+    targets = [q for q in parts if q["type_guid"] == gpt.TYPE_CHROMEOS_ROOTFS][:1]
     for part in targets:
         base = part["first_lba"] * gpt.SECTOR
         with open(recovery_bin, "rb") as f:
-            f.seek(base)
-            head = f.read(8192)
-            log(f"diag p{part['index']} {part['name']} head[0:64]={head[:64].hex()}")
-            log(f"diag p{part['index']}: @0={head[:4]!r} "
-                f"erofs@1024={head[1024:1028].hex()} ext@1072={head[1072:1074].hex()} "
-                f"fat@82={head[82:90]!r} xz@0={head[:6].hex()}")
-            f.seek(base)
-            data = f.read(min(256 * 1024 * 1024, part["sectors"] * gpt.SECTOR))
-            hits = []
-            start = 0
-            while len(hits) < 20:
-                off = data.find(b"\x53\xef", start)
-                if off < 0:
-                    break
-                hits.append(off)
-                start = off + 1
-            log(f"diag p{part['index']}: EF53 hits in first 256MiB: {hits}")
-            if part["type_guid"] == gpt.TYPE_CHROMEOS_ROOTFS:
-                import struct as _st
-                sb = head[1024:2048]
-                if len(sb) >= 256:
-                    fields = {
-                        "inodes@0": _st.unpack_from("<I", sb, 0)[0],
-                        "blocks_lo@4": _st.unpack_from("<I", sb, 4)[0],
-                        "first_data@20": _st.unpack_from("<I", sb, 20)[0],
-                        "log_bs@24": _st.unpack_from("<I", sb, 24)[0],
-                        "bpg@32": _st.unpack_from("<I", sb, 32)[0],
-                        "ipg@40": _st.unpack_from("<I", sb, 40)[0],
-                        "magic@56": hex(_st.unpack_from("<H", sb, 56)[0]),
-                        "rev@76": _st.unpack_from("<I", sb, 76)[0],
-                        "first_ino@84": _st.unpack_from("<I", sb, 84)[0],
-                        "inode_size@88": _st.unpack_from("<H", sb, 88)[0],
-                        "compat@92": hex(_st.unpack_from("<I", sb, 92)[0]),
-                        "incompat@96": hex(_st.unpack_from("<I", sb, 96)[0]),
-                        "ro_compat@100": hex(_st.unpack_from("<I", sb, 100)[0]),
-                        "desc_size@254": _st.unpack_from("<H", sb, 254)[0],
-                    }
-                    log(f"diag p{part['index']} sb@1024 fields: {fields}")
-                for cand in (0, 8):
-                    try:
-                        fs_try = extfs.ExtFSReader(f, base=base + cand)
-                        log(f"diag p{part['index']}: init at +{cand} OK "
-                            f"(bs={fs_try.block_size}, blocks={fs_try.blocks_count})")
-                    except Exception as exc:  # noqa: BLE001
-                        log(f"diag p{part['index']}: init at +{cand} FAILED: {exc}")
+            try:
+                fs = extfs.ExtFSReader(
+                    f, base=base, max_bytes=part["sectors"] * gpt.SECTOR)
+            except Exception as exc:  # noqa: BLE001
+                log(f"diag p{part['index']}: init impossible: {exc}")
+                continue
+            log(f"diag p{part['index']}: fs bs={fs.block_size} "
+                f"blocs={fs.blocks_count} inodes={fs.inodes_count} "
+                f"ipg={fs.inodes_per_group} desc={fs.desc_size}")
+            for probe_path in ("/", "/usr", "/usr/bin", "/usr/lib/modules"):
+                try:
+                    names = [n for n, _i, _t in fs.listdir(probe_path)][:24]
+                    log(f"diag listdir {probe_path}: {names}")
+                except Exception as exc:  # noqa: BLE001
+                    log(f"diag listdir {probe_path}: ECHEC {exc}")
+            for probe_path in ("/bin/busybox", "/usr/bin/busybox"):
+                try:
+                    mode, size = fs.stat(probe_path)
+                    log(f"diag stat {probe_path}: mode=0o{mode:o} taille={size}")
+                except Exception as exc:  # noqa: BLE001
+                    log(f"diag stat {probe_path}: ECHEC {exc}")
 
 
 def _read_busybox(fs: extfs.ExtFSReader) -> bytes:
