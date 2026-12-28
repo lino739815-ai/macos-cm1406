@@ -15,6 +15,7 @@ REQUIRED_DOCS = [
     "docs/BOOT_PROCESS.md",
     "docs/GRAPHICS.md",
     "docs/ROADMAP.md",
+    "docs/ALTERNATIVES.md",
 ]
 
 STATUS_WORDS = (

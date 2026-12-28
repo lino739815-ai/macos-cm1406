@@ -77,7 +77,20 @@ Sans TRM public, la seule documentation registre est le noyau ChromeOS. Les fich
 | Audio | `sound/soc/mediatek/mt8189*` | codec/I²S (à confirmer) |
 | DT | `arch/arm64/boot/dts/mediatek/mt8189-skywalker-tarkin.dts` | **source de vérité** du câblage |
 
-## 5. À mesurer sur la machine (lecture seule)
+## 5. Analysable **sans** la machine
+
+Le DTB de Tarkin n'est pas dans le firmware : il voyage avec le noyau, donc dans l'image
+ChromeOS. On peut donc répondre à la moitié des questions depuis un PC :
+
+```sh
+python3 tools/device-tree/extract_dtb.py <image ChromeOS> --out dtb/
+python3 tools/device-tree/dts_scan.py dtb/dtb-XXXXXXXX.dtb
+```
+
+Cela donne : génération du GIC, nœuds `mmc`, `usb`, `i2c`, `wifi`, panneau, `ramoops`,
+`chosen`. **Aucune interaction avec le Chromebook.**
+
+## 5 bis. À mesurer sur la machine (lecture seule)
 
 Script fourni : `tools/hardware-info/collect.sh` (n'écrit rien sur la machine, masque les
 identifiants). Liste minimale :

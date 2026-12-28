@@ -37,12 +37,13 @@ accéléré sur macOS ARM64. Ce qui reste utile et réversible : **mesurer la pl
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | jalons J0–J6, statuts, critères d'arrêt |
 | [`docs/etude-portage-macos-cm1406.md`](docs/etude-portage-macos-cm1406.md) | analyse détaillée de départ (document de travail) |
 | [`docs/prompt-agent-portage-cm1406.md`](docs/prompt-agent-portage-cm1406.md) | prompts d'exécution pour agents |
+| [`docs/ALTERNATIVES.md`](docs/ALTERNATIVES.md) | si le but est d'**utiliser** macOS : les voies réalistes, et pourquoi le CM1406 n'en est pas une |
 
 ## Code
 
 | Chemin | Rôle | Statut |
 |---|---|---|
-| `tools/device-tree/fdt.py`, `dts_scan.py` | parseur DTB et résumé JSON (testés) | `DEVELOPMENT` |
+| `tools/device-tree/fdt.py`, `dts_scan.py`, `extract_dtb.py` | parseur DTB, résumé JSON, extraction depuis une image | `DEVELOPMENT` |
 | `tools/hardware-info/collect.sh` | inventaire ChromeOS lecture seule, identifiants masqués | `DEVELOPMENT` |
 | `boot/architecture/stage0/` | payload de mesure : registres CPU, DT, journal, reset PSCI | `DEVELOPMENT` (jamais compilé ni exécuté) |
 | `boot/`, `kernel/`, `graphics/`, `hardware/` | notes d'ingénierie par domaine | `RESEARCH` |

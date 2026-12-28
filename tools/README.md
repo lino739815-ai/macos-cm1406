@@ -7,14 +7,18 @@ observent la machine, ils ne la modifient pas.
 |---|---|---|---|
 | `device-tree/fdt.py` | Python 3 (stdlib) | parseur FDT/DTB minimal et strict | `tests/test_fdt.py` |
 | `device-tree/dts_scan.py` | Python 3 (stdlib) | résumé JSON d'un DTB : GIC, mémoire, mmc, i2c, usb, wifi, ramoops | `tests/test_fdt.py` |
+| `device-tree/extract_dtb.py` | Python 3 (stdlib) | extrait les DTB d'une image (recovery ChromeOS, blob noyau) — sans toucher à la machine | `tests/test_extract_dtb.py` |
 | `hardware-info/collect.sh` | bash | inventaire ChromeOS lecture seule, identifiants masqués | `tests/test_scripts_safety.py` |
 | `diagnostics/` | doc | ce qu'il faut mesurer, et comment lire le journal de stage0 | — |
 
 ## Utilisation
 
 ```sh
-# analyser un DTB extrait de la machine (ou du dépôt ChromeOS)
-python3 tools/device-tree/dts_scan.py board.dtb | less
+# extraire les DTB d'une image ChromeOS, depuis un PC, sans toucher au Chromebook
+python3 tools/device-tree/extract_dtb.py chromeos-recovery.bin --out dtb/
+
+# analyser un DTB (extrait, ou récupéré sur la machine)
+python3 tools/device-tree/dts_scan.py dtb/dtb-0000a000.dtb | less
 
 # inventaire de la machine (dans un shell ChromeOS, en mode développeur)
 bash tools/hardware-info/collect.sh --out ~/Downloads/inventory.txt
