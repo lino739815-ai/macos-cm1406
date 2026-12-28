@@ -345,9 +345,11 @@ def main(argv: Optional[List[str]] = None) -> int:
               f"begin={p['begin']} size={p['size_sectors']} sectors")
     print(f"payload: {summary['payload_bytes']} bytes in KERN-A")
     print(f"sha256 : {summary['sha256']}  (+ .sha256 sidecar)")
-    print("WARNING: unsigned template -- not bootable until signed with "
-          "futility/devkeys on the CM1406 in Developer Mode, and a real "
-          "payload is present. See docs/INSTALLER_USB.md.")
+    print("WARNING: this image boots only if --payload was a blob signed "
+          "with the ChromeOS devkeys (futility on-device, or "
+          "sign_offdevice.py off-device); depthcharge acceptance of our "
+          "non-Linux FIT entry remains [THÉORIQUE] until tried on a real "
+          "CM1406. See docs/INSTALLER_USB.md.")
     return 0
 
 

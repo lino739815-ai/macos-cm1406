@@ -215,7 +215,8 @@ class CliTests(unittest.TestCase):
             out = Path(tmp) / "cli.img"
             result = self.run_cli("--out", str(out), "--size-mib", "80")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("WARNING: unsigned template", result.stdout)
+        self.assertIn("WARNING: this image boots only if", result.stdout)
+        self.assertIn("sign_offdevice.py", result.stdout)
 
     def test_missing_out_is_an_error(self) -> None:
         result = self.run_cli()

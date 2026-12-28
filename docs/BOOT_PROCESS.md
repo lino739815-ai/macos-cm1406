@@ -86,6 +86,13 @@ Le code de `boot/architecture/stage0/` implémente (1) et (2) et tente (3) par U
 * Outils : `futility`/`vboot_reference` (ChromeOS) pour l'enveloppe ; construction du FIT :
   `tools/installer/mk_fit.py` (`DEVELOPMENT`, structure vérifiée par `tests/test_mk_fit.py` ;
   acceptation d'un « kernel » non-Linux toujours `[THÉORIQUE]`).
+* Signature hors appareil `[EXPÉRIMENTAL]` : `tools/installer/sign_offdevice.py` produit la
+  même enveloppe que `futility vbutil_kernel --pack` (keyblock + preamble v2.2 + signatures
+  RSA-SHA256, `--flags 0`, padding 64 Kio) en Python stdlib, avec les clés dev publiques
+  fournies par chemin. Vérifié de bout en bout sur le FIT stage0 : signatures body/preamble
+  re-vérifiées par le CLI OpenSSL indépendant ; blob extrait de la partition KERN-A d'une
+  image USB 256 Mio construite par `mk_usb_image.py` identique octet pour octet. Reste
+  `[THÉORIQUE]` : l'acceptation par depthcharge, jamais exécutée sur un CM1406.
 * Paramètres vérifiés sur un CM1406 réel par un projet tiers Linux (voir `docs/INSTALLER_USB.md`
   §3) : partition noyau de 64 Mio commençant au secteur 8192 (`cgpt -t kernel`, attributs
   priorité 15 / essais 1), enveloppe signée `futility vbutil_kernel` avec les clés dev de ChromeOS
