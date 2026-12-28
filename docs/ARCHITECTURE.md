@@ -132,8 +132,13 @@ id_aa64isar0=0x...
 END
 ```
 
-Le format est volontairement trivial à parser (`tests/test_fdt.py` ne le couvre pas ; un test
-dédié viendra avec le parseur de journal, statut `NOT STARTED`).
+Le format est volontairement trivial à parser. Le parseur existe :
+`tools/diagnostics/journal.py` (statut `DEVELOPMENT`, couvert par
+`tests/test_journal.py`). Il accepte l'en-tête ci-dessus **et** `MMAC1 stage0`,
+celui que le payload émet réellement (`boot/architecture/stage0/main.c`), ainsi
+que le préfixe `MMAC1` seul des captures ramoops/pstore. Il n'a encore été
+validé sur aucune capture réelle, faute d'exécution du payload sur machine.
+Le décodage des verrous V1–V4 est décrit dans `tools/diagnostics/README.md`.
 
 ## 5. Ce que l'architecture **n'inclut pas**
 

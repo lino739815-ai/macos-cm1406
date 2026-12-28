@@ -11,7 +11,7 @@ observent la machine, ils ne la modifient pas.
 | `handoff/boot_args.py` | Python 3 (stdlib) | encode la structure `boot_args` ARM64 (ABI XNU), sans démarrer de noyau | `tests/test_boot_args.py` |
 | `device-tree/extract_dtb.py` | Python 3 (stdlib) | extrait les DTB d'une image (recovery ChromeOS, blob noyau) — sans toucher à la machine | `tests/test_extract_dtb.py` |
 | `hardware-info/collect.sh` | bash | inventaire ChromeOS lecture seule, identifiants masqués | `tests/test_scripts_safety.py` |
-| `diagnostics/` | doc | ce qu'il faut mesurer, et comment lire le journal de stage0 | — |
+| `diagnostics/journal.py` | Python 3 (stdlib) | parse un journal `MMAC1` de stage0 et note les verrous V1–V4 (lecture seule, hors machine) | `tests/test_journal.py` |
 
 ## Utilisation
 
@@ -21,6 +21,9 @@ python3 tools/device-tree/extract_dtb.py chromeos-recovery.bin --out dtb/
 
 # analyser un DTB (extrait, ou récupéré sur la machine)
 python3 tools/device-tree/dts_scan.py dtb/dtb-0000a000.dtb | less
+
+# relire un journal stage0 capturé (UART ou pstore) et noter les verrous V1-V4
+python3 tools/diagnostics/journal.py captured.mmac1
 
 # inventaire de la machine (dans un shell ChromeOS, en mode développeur)
 bash tools/hardware-info/collect.sh --out ~/Downloads/inventory.txt

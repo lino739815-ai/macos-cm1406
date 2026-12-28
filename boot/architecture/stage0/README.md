@@ -76,9 +76,9 @@ END
 | Champ | Verrou | Lecture |
 |---|---|---|
 | `current_el` | V1 | `2` ⇒ un shim EL2 est possible ; `1` ⇒ patchs EL1 seulement |
-| `id_aa64isar1` bits PAC (bits 11:8) | — | `0` ⇒ PAC absent ⇒ patch des sites PAC |
-| `id_aa64isar0` bits FlagM (bits 55:52) | — | `0` ⇒ émulation FlagM nécessaire (déjà écrite par Pectin) |
-| `id_aa64mmfr0` bits 23:20 | V3 | `1` ⇒ granule 16 K supporté par le CPU (nécessaire, non suffisant) |
+| `id_aa64isar1` PAC : `APA` [7:4] / `API` [11:8] | — | les deux à `0` ⇒ PAC absent ⇒ patch des sites PAC |
+| `id_aa64isar0` FlagM : `TS` [55:52] | — | `0b0000` ⇒ émulation FlagM nécessaire (déjà écrite par Pectin) ; `0b0001`/`0b0010` ⇒ présent |
+| `id_aa64mmfr0` bits 23:20 (`TGran16`) | V3 | `0b0001`/`0b0010` ⇒ granule 16 K supporté par le CPU (nécessaire, non suffisant) ; `0b0000` ⇒ non supporté |
 | `irq_controller` | V2 | `arm,gic-v3` ⇒ code GICv3 à écrire |
 | `memory_base/size` | — | base du modèle mémoire du futur `boot_args` |
 
