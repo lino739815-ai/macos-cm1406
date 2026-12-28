@@ -499,6 +499,20 @@ def build_merged_usr_ext4(path: Path) -> None:
     path.write_bytes(bytes(img))
 
 
+class TestShiftedSuperblock(unittest.TestCase):
+    def test_probe_finds_padded_filesystem(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = Path(tmp) / "plain.img"
+            build_handmade_ext4(plain)
+            data = plain.read_bytes()
+            for pad in (4096, 8192, 1048576):
+                shifted = Path(tmp) / f"shifted{pad}.img"
+                shifted.write_bytes(b"\x00" * pad + data)
+                with open(shifted, "rb") as f:
+                    fs = extfs.ExtFSReader(f, base=0)
+                    self.assertEqual(fs.read_bytes("/hello.txt"), b"cm1406-ok\n")
+
+
 class TestMergedUsrLookup(unittest.TestCase):
     def test_symlink_intermediate_components(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

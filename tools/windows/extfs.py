@@ -68,6 +68,40 @@ class ExtFSReader:
         self.f = f
         self.base = base
         self.max_bytes = max_bytes
+        try:
+            self._init_super(base)
+            return
+        except ExtFSError:
+            pass
+        # Some partition images pad the filesystem start (alignment):
+        # probe for the superblock magic in the first MiBs and retry.
+        probed = self._probe_bases(base)
+        for cand in probed:
+            try:
+                self._init_super(cand)
+                return
+            except ExtFSError:
+                continue
+        raise ExtFSError(
+            f"no ext superblock found at partition start or probed offsets "
+            f"(candidates tried: {[c - base for c in probed]})")
+
+    def _probe_bases(self, base: int) -> List[int]:
+        """Candidate fs-start offsets: superblock magic (0xEF53 little-endian
+        bytes 53 EF) at fs_start+1072, fs aligned to >=1024 bytes."""
+        limit = self.max_bytes or (8 * 1024 * 1024)
+        scan = min(limit, 8 * 1024 * 1024)
+        self.f.seek(base)
+        data = self.f.read(scan)
+        out: List[int] = []
+        for off in range(1072, len(data) - 1, 1024):
+            if data[off:off + 2] == b"\x53\xef":
+                out.append(base + off - 1072)
+        return out
+
+    def _init_super(self, base: int) -> None:
+        self.base = base
+        f = self.f
         f.seek(base + 1024)
         sb = f.read(1024)
         if len(sb) < 1024:
