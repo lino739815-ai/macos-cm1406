@@ -6,7 +6,7 @@ What it does (pure Python stdlib, no other tool required):
 1. Downloads the official ChromeOS recovery image for ASUS CM14 (CM1406)
    -- board TARKIN -- from Google's servers (dl.google.com), resolving the
    current URL from recovery.conf (host/scheme validated), and verifies the
-   .bin MD5 from the same entry.
+   zip MD5 from the same entry.
 2. Extracts the stock kernel blob from the recovery image GPT and re-signs
    it with the public ChromeOS developer keys (downloaded from upstream
    vboot on GitHub), cmdline replaced -- the pure-Python equivalent of
@@ -177,15 +177,19 @@ def ensure_recovery(work: Path, recovery_arg: str, keep: bool = False) -> Path:
         download(entry["url"], zip_path,
                  expected_size=int(entry.get("zipfilesize", "0") or 0),
                  label="image de restauration ChromeOS (environ 3 Go)")
-    extract_bin(zip_path, bin_path,
-                expected_size=int(entry.get("filesize", "0") or 0))
     expected_md5 = entry.get("md5", "")
     if expected_md5:
-        log("  verification md5 du .bin...")
-        actual = md5_of(bin_path)
+        # recovery.conf's md5 covers the downloaded .zip, not the inner
+        # .bin (verified against the live TARKIN entry: zip size matches
+        # zipfilesize exactly while the .bin md5 differs).
+        log("  verification md5 du zip...")
+        actual = md5_of(zip_path)
         if actual.lower() != expected_md5.lower():
-            raise SystemExit(f"erreur: md5 du .bin {actual} != attendu {expected_md5}")
+            raise SystemExit(f"erreur: md5 du zip {actual} != attendu {expected_md5} "
+                             f"(supprimez {zip_path} et relancez)")
         log("  md5 OK")
+    extract_bin(zip_path, bin_path,
+                expected_size=int(entry.get("filesize", "0") or 0))
     if not keep and zip_path.exists():
         # Free disk early (CI runners are space-limited): the .bin is enough.
         zip_path.unlink()
