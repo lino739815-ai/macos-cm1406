@@ -88,15 +88,25 @@ class ExtFSReader:
 
     def _probe_bases(self, base: int) -> List[int]:
         """Candidate fs-start offsets: superblock magic (0xEF53 little-endian
-        bytes 53 EF) at fs_start+1072, fs aligned to >=1024 bytes."""
-        limit = self.max_bytes or (8 * 1024 * 1024)
-        scan = min(limit, 8 * 1024 * 1024)
+        bytes 53 EF) at fs_start+1072. Searches the first 64 MiB at any
+        offset (padding/alignment surprises), aligned candidates first;
+        full initialization validation rejects false positives."""
+        limit = self.max_bytes or (64 * 1024 * 1024)
+        scan = min(limit, 64 * 1024 * 1024)
         self.f.seek(base)
         data = self.f.read(scan)
         out: List[int] = []
-        for off in range(1072, len(data) - 1, 1024):
-            if data[off:off + 2] == b"\x53\xef":
-                out.append(base + off - 1072)
+        start = 0
+        while len(out) < 32:
+            off = data.find(b"\x53\xef", start)
+            if off < 0:
+                break
+            if off >= 1072:
+                cand = base + off - 1072
+                if cand not in out:
+                    out.append(cand)
+            start = off + 1
+        out.sort(key=lambda c: (0 if (c - base) % 1024 == 0 else 1, c))
         return out
 
     def _init_super(self, base: int) -> None:
