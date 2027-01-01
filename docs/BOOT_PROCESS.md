@@ -41,6 +41,17 @@ blob vboot (keyblock `CHROMEOS` + préambule signé + body = le FIT), puis
 (choisie par `compatible` ou `default`). Enfin `boot_arm_linux` exige la
 magie d'en-tête d'Image arm64 Linux sur le payload et saute à l'offset 0
 (le stage0 est donc PIC, lié en base 0, `code0` branche vers `_start`).
+
+depthcharge éteint l'écran au handoff (`display_stop` : backlight
+off, eDP muet + `TOP_PWR_STATE=0`, rail panneau coupé, OVL désactivé).
+Le stage0 rejoue l'inverse avant chaque boucle WFI de fin de sonde
+(et avant le saut XNU) : `boot/stage0/display.c` relit l'adresse du
+framebuffer coreboot dans `OVL_L0_ADDR` (0x14002000+0xF40, non
+effacé par depthcharge), rallume le rail pp3300_edp (GPIO25),
+dé-mute le TX eDP (0x11B70000), écrit un motif de bandes de couleur
+dans le FB, réarme OVL0, puis rallume le backlight (GPIO13/29).
+Le journal UART0 trace chaque registre (`display_*=...`) : si
+l'écran reste noir, ce journal localise l'étape fautive.
 Chaîne complète construite par `scripts/build_all.sh` :
 stage0 PIC (+bundle) → `mkpayload.py` (image_size corrigé) → `mk_fit.py`
 (FIT kernel+fdt) → `mk_vblock.py` (vblock auto-signé dev) → KERN-A.
