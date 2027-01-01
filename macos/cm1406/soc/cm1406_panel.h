@@ -11,9 +11,10 @@
  * Les timings du panneau ne sont PAS dans le DTS (edp-panel générique) :
  * ils se lisent par EDID sur le canal AUX eDP (CM1406Display).
  *
- * Il n'existe pas encore de pilote GPIO/régulateur dans CM1406Soc :
- * powerOn()/powerOff() journalisent la séquence et refusent — jamais
- * d'exécution simulée. Le câblage viendra avec le pilote GPIO. */
+ * CM1406GPIO existe désormais en sonde lecture seule, mais ses écritures
+ * refusent encore (offsets par banque [THÉORIQUE]) : powerOn()/powerOff()
+ * journalisent donc la séquence et refusent — jamais d'exécution simulée.
+ * Le câblage viendra quand les écritures GPIO seront revérifiées. */
 #pragma once
 #include <DriverKit/IOService.h>
 #include "cm1406_regs.h"

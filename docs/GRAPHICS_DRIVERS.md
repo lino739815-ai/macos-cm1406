@@ -51,9 +51,13 @@ cible**.
    Linux citées (`mtk_dsi.c`, `mtk_dp.c`, `mtk_disp_ovl.c`,
    `mtk_disp_rdma.c`, `pwm-mediatek.c`) — puis seulement câbler les
    écritures, une à une, derrière les méthodes qui refusent aujourd'hui.
-2. **Pilote GPIO/régulateur** dans CM1406Soc : il débloque
-   `CM1406Panel::powerOn()`, le reset IT61620 (GPIO127) et le
-   backlight-enable (GPIO13) du pilote affichage.
+2. **Écritures GPIO** : `CM1406GPIO` (pinctrl@10005000) existe en sonde
+   lecture seule ; il reste à revérifier les offsets par banque
+   (pinctrl-mt8183.c) pour câbler `writeGpio()/setDirection()`, ce qui
+   débloquera `CM1406Panel::powerOn()`, le reset IT61620 (GPIO127) et le
+   backlight-enable (GPIO13). Même famille d'infrastructure :
+   `CM1406IOMMU` (mm_iommu/SMI, verrou V3) et `CM1406GCE` (CMDQ) sont en
+   sondes dans CM1406Soc.
 3. **EDID AUX réel** dans `CM1406Display` (offsets `mtk_dp.c`) : les
    timings du panneau ne sont pas dans le DTS.
 4. **Programmation vidéo** : `CM1406MDP::configureScanout()` (mutex →
