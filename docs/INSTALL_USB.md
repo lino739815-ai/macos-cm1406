@@ -78,7 +78,11 @@ Vérifie dans l'ordre :
    l'écran reste noir, le journal UART0 (`display_*=...`, `edp_*=...`)
    dira où la restauration s'est arrêtée (HPD jamais haut ? EDID KO ?
    training FAIL ?) : c'est ce journal qu'il faut rapporter.
-   Sans adaptateur série USB-C, aucun verdict fin n'est possible.
+   Sans adaptateur série USB-C, le stage0 affiche un **diagnostic par
+   clignotements du backlight** en cas d'échec (répétés ~1 minute,
+   compter les éclats) : `2` = HPD jamais haut (rail/panneau), `3` =
+   panneau parti pendant le training, `4` = link training KO, `5` =
+   adresse FB invalide, `6` = autre échec eDP. Motif fixe = succès.
 
 5. **Cas Permux** (Debian 13 CM1406 installée en interne) : l'écran
    noir **ne vient pas de Permux**. Avec les flags GBB `0x19` du guide

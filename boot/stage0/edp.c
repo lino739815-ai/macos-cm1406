@@ -829,12 +829,18 @@ int cm1406_edp_init_and_train(uint32_t hint_w, uint32_t hint_h) {
     cm1406_uart_puts("edp: init_port OK\n");
 
     /* attente HPD (200 ms, comme le firmware) */
+    /* Coreboot attend 200 ms max, mais il a ddp_init() entre le rail et
+     * ce test ; notre init_port est presque instantané. Le panneau Tarkin
+     * peut mettre bien plus que 200 ms à lever HPD après la réalimentation
+     * du rail : marge large à 2000 ms (journalisé). */
+    uint32_t waited = 0;
     int hpd = 0;
-    for (uint32_t ms = 0; ms < 200; ms++) {
+    for (; waited < 2000; waited++) {
         if (hpd_high()) { hpd = 1; break; }
         delay_ms(1);
     }
     log_kv("edp_hpd_high", (uint64_t)hpd);
+    log_kv("edp_hpd_wait_ms", waited);
     if (!hpd) {
         cm1406_uart_puts("edp=FAIL HPD jamais haut après rail panneau\n");
         return -2;
