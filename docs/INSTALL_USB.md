@@ -44,6 +44,34 @@ is OFF ». Attendu phase sonde : le journal stage0 sur UART0 (voir
 `docs/BOOT_PROCESS.md`). Sans adaptateur série, archiver l'écran et les
 flags ; le journal UART reste la référence.
 
+## La clé ne boote pas (« flash terminé » mais rien ne démarre)
+
+Le flash se termine dès que `dd` a écrit les octets ; encore faut-il que
+depthcharge accepte le format. Chaîne exigée (source depthcharge/libvboot) :
+GPT type ChromeOS-kernel → **vblock** (keyblock + préambule) → FIT avec
+images `kernel` **et** `fdt` → Image arm64 (en-tête Linux, stage0 PIC).
+Tout est construit automatiquement par `./install.sh` — **une clé flashée
+par une version antérieure au correctif vblock ne bootera jamais :
+`git pull` puis reflash.**
+
+Vérifie dans l'ordre :
+
+1. **Flags dev** (shell développeur, `Ctrl+Alt+T` → `shell`) :
+   `sudo crossystem dev_boot_usb=1 dev_boot_signed_only=0`, mode
+   développeur actif, écran « OS verification is OFF », **Ctrl+U** au
+   démarrage, clé branchée sur un port USB.
+2. **Écran recovery rouge / « insère un support de recovery »** : boot USB
+   non autorisé (flags) ou clé non vue comme amovible — certaines clés
+   rapportent `RMB=0` et depthcharge les ignore pour Ctrl+U : essaie un
+   autre port, puis une autre clé.
+3. **Écran « Invalid external disk »** : format rejeté (voir ci-dessus) —
+   reflash avec le dépôt à jour ; `install.sh` vérifie désormais la clé
+   après écriture (GPT + début de KERN-A identiques à l'image).
+4. **Écran noir après Ctrl+U** : **normal en phase sonde** — le stage0
+   n'écrit rien à l'écran, uniquement sur l'UART0 (journal stage0,
+   cf. `BOOT_PROCESS.md`). Sans adaptateur série USB-C, aucun verdict
+   visuel n'est possible à ce stade.
+
 ## Stage 2 (optionnel, reconstruction sur l'appareil)
 
 Depuis le shell ChromeOS dev, avec le dépôt sur la clé :

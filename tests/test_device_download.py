@@ -45,6 +45,7 @@ class DeviceDownloadTests(unittest.TestCase):
             ("tools/handoff/macho.py", "macho.py"),
             ("boot/fit/mkpayload.py", "mkpayload.py"),
             ("boot/fit/mk_fit.py", "mk_fit.py"),
+            ("boot/fit/mk_vblock.py", "mk_vblock.py"),
             ("tools/device-tree/fdt.py", "fdt.py"),
         ]
         for src_rel, dst_name in copies:
@@ -87,6 +88,11 @@ class DeviceDownloadTests(unittest.TestCase):
         new_fit = (self.src / "payload.fit").read_bytes()
         self.assertNotEqual(new_fit, self.old_fit)
         self.assertGreater(len(new_fit), len(self.old_fit))
+        # Le rebuild doit aussi encapsuler le FIT en vblock (depthcharge
+        # refuse un FIT nu dans KERN-A).
+        vb = (self.src / "payload.vb").read_bytes()
+        self.assertEqual(vb[:8], b"CHROMEOS")
+        self.assertIn("payload.vb", (self.src / "SHA256SUMS").read_text())
 
     def test_download_without_network_refuses_cleanly(self):
         r = self.run_installer(

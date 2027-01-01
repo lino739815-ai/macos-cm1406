@@ -139,7 +139,11 @@ download_macos() {
             --out "$DEST/payload.bin" || die "mkpayload échoué"
         python3 "$SRC_DIR/mk_fit.py" --kernel "$DEST/payload.bin" --out "$SRC_DIR/payload.fit" \
             || die "mk_fit échoué"
-        printf '%s  payload.fit\n' "$(sha256_of "$SRC_DIR/payload.fit")" > "$SRC_DIR/SHA256SUMS"
+        [ -f "$SRC_DIR/mk_vblock.py" ] || die "mk_vblock.py absent de $SRC_DIR — depthcharge refuse un FIT nu, archive incomplète ?"
+        python3 "$SRC_DIR/mk_vblock.py" --fit "$SRC_DIR/payload.fit" --out "$SRC_DIR/payload.vb" \
+            --key-file "$DEST/devkey.json" || die "mk_vblock échoué"
+        { printf '%s  payload.fit\n' "$(sha256_of "$SRC_DIR/payload.fit")"
+          printf '%s  payload.vb\n' "$(sha256_of "$SRC_DIR/payload.vb")"; } > "$SRC_DIR/SHA256SUMS"
         printf 'Bundle macOS reconstruit sur l appareil (%s).\n' "$(date)" > "$SRC_DIR/MACOS_BUNDLE_PRESENT"
         echo "   payload.fit macOS reconstruit, marqueur posé : l'écriture interne est maintenant autorisée"
     else
@@ -193,12 +197,17 @@ fi
 if [ "$DOWNLOAD" -eq 1 ]; then
     download_macos
 fi
-FIT="$SRC_DIR/payload.fit"
-[ -f "$FIT" ] || die "payload.fit absent de $SRC_DIR — lance d'abord le build hôte (./install.sh), dézippe cm1406-device-installer.tar.gz ici, ou télécharge macOS (--download-macos)"
+# depthcharge exige un vblock autour du FIT : payload.vb est prioritaire.
+if [ -f "$SRC_DIR/payload.vb" ]; then
+    FIT="$SRC_DIR/payload.vb"
+else
+    FIT="$SRC_DIR/payload.fit"
+fi
+[ -f "$FIT" ] || die "payload.vb/payload.fit absent de $SRC_DIR — lance d'abord le build hôte (./install.sh), dézippe cm1406-device-installer.tar.gz ici, ou télécharge macOS (--download-macos)"
 FIT_SHA=$(sha256_of "$FIT")
 FIT_SIZE=$(wc -c < "$FIT" | tr -d ' ')
 if [ -f "$SRC_DIR/SHA256SUMS" ]; then
-    EXPECTED=$(awk '/payload\.fit/ {print $1}' "$SRC_DIR/SHA256SUMS" | head -n 1)
+    EXPECTED=$(awk -v f="$(basename -- "$FIT")" '$2 == f {print $1}' "$SRC_DIR/SHA256SUMS" | head -n 1)
     if [ -n "$EXPECTED" ] && [ "$EXPECTED" != "$FIT_SHA" ]; then
         die "SHA-256 du payload différent de SHA256SUMS ($FIT_SHA != $EXPECTED) — source corrompue?"
     fi

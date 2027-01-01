@@ -225,6 +225,18 @@ flash_usb() {
     fi
     dd if=build/cm1406-usb.img of="$FLASH_DEV" bs=4M conv=fsync status=progress 2>/dev/null \
         || dd if=build/cm1406-usb.img of="$FLASH_DEV" bs=4M conv=fsync
+    sync 2>/dev/null || true
+    echo "== vérification de la clé flashée (GPT + début de KERN-A)"
+    _probe=$(mktemp); _want=$(mktemp); _wantgpt=$(mktemp)
+    dd if="$FLASH_DEV" of="$_probe" bs=512 skip=8192 count=4 2>/dev/null || true
+    dd if=build/cm1406-usb.img of="$_want" bs=512 skip=8192 count=4 2>/dev/null || true
+    dd if="$FLASH_DEV" of="$_wantgpt" bs=512 skip=1 count=1 2>/dev/null || true
+    if ! cmp -s "$_probe" "$_want" || ! grep -aq "EFI PART" "$_wantgpt"; then
+        rm -f "$_probe" "$_want" "$_wantgpt"
+        die "vérification échouée : $FLASH_DEV ne contient pas l'image attendue (clé retirée ? écriture incomplète ?) — refais le flash"
+    fi
+    rm -f "$_probe" "$_want" "$_wantgpt"
+    echo "   vérification OK : GPT présent, KERN-A identique à l'image (vblock depthcharge en place)"
     echo "== écriture terminée: $FLASH_DEV"
 }
 
@@ -298,8 +310,12 @@ sont des gestes physiques, voir docs/DUAL_BOOT.md)
    persistante sur Chromebook, et ChromeOS n'est JAMAIS supprimé
    automatiquement — voir docs/DUAL_BOOT.md).
 5) Le verdict = le journal stage0 sur UART0 (docs/BOOT_PROCESS.md).
-   Sans adaptateur série : écran figé = comportement normal de la
-   sonde. Envoie le journal pour la suite (bundle XNU).
+   Sans adaptateur série : écran noir/figé = comportement NORMAL de la
+   sonde (aucune sortie écran dans cette phase). Envoie le journal.
+   Écran "Invalid external disk" = format rejeté par depthcharge :
+   clé flashée par une vieille version sans vblock -> Rafraîchis le
+   dépôt (git pull) et refashe. Écran recovery rouge = dev_boot_usb
+   pas encore posé (étape 3) ou clé non détectée (change de port/clé).
 Restore des flags : sudo crossystem dev_boot_usb=0 dev_boot_signed_only=1
 Audit graphiques : sh scripts/check_graphics.sh (docs/GRAPHICS_DRIVERS.md)
 ====================================================================

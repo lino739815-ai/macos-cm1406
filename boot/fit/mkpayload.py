@@ -56,7 +56,12 @@ def assemble(stage0_image: bytes, bundle: bytes | None) -> bytes:
     if bundle is None:
         return stage0_image
     pad = _align8(len(stage0_image)) - len(stage0_image)
-    return stage0_image + b"\x00" * pad + bundle
+    out = bytearray(stage0_image + b"\x00" * pad + bundle)
+    # depthcharge copie image_size octets du nœud kernel du FIT : l'en-tête
+    # arm64 doit couvrir stage0 + bundle, pas le seul stage0.
+    if len(out) >= 64 and bytes(out[56:60]) == b"\x41\x52\x4d\x64":
+        struct.pack_into("<Q", out, 16, len(out))
+    return bytes(out)
 
 
 def main(argv=None) -> int:

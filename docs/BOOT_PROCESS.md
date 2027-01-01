@@ -33,17 +33,27 @@ gicd_ctr=0x...
 Puis, selon le bundle collé après l'image (`boot/fit/mkpayload.py`) :
 `bundle=ABSENT` (sonde, WFI) ou chargement des segments + descente EL1.
 
-## 3. Le FIT
+## 3. Le FIT — encapsulé en vblock
+
+depthcharge/libvboot n'accepte **pas** un FIT nu dans KERN-A : il exige un
+blob vboot (keyblock `CHROMEOS` + préambule signé + body = le FIT), puis
+`fit_load()` exige dans le FIT une config avec images `kernel` **et** `fdt`
+(choisie par `compatible` ou `default`). Enfin `boot_arm_linux` exige la
+magie d'en-tête d'Image arm64 Linux sur le payload et saute à l'offset 0
+(le stage0 est donc PIC, lié en base 0, `code0` branche vers `_start`).
+Chaîne complète construite par `scripts/build_all.sh` :
+stage0 PIC (+bundle) → `mkpayload.py` (image_size corrigé) → `mk_fit.py`
+(FIT kernel+fdt) → `mk_vblock.py` (vblock auto-signé dev) → KERN-A.
+Tout écart de format = écran « Invalid external disk » de depthcharge.
 
 `boot/fit/mk_fit.py` produit une FIT FDT standard :
 `images/kernel@1` (payload, load/entry `0x40080000` = base DRAM `0x40000000`
 + `text_offset 0x80000` de l'en-tête Image arm64), `images/fdt@1` (DTB),
 `configurations/conf@1`, hashes SHA-256 par image.
-La signature vboot2 est optionnelle en mode développeur :
-`tools/installer/sign_payload.py` délègue à `futility` si clés fournies,
-sinon copie non signée **avec avertissement explicite** — dans ce cas
-`crossystem dev_boot_signed_only=0 dev_boot_usb=1` est requis (à poser
-à la main, jamais par nos scripts).
+L'encapsulation vblock est automatique (`boot/fit/mk_vblock.py`, clé RSA
+éphémère locale auto-signée, aucun futility requis) ; elle reste un blob
+auto-signé : `crossystem dev_boot_signed_only=0 dev_boot_usb=1` est requis
+(à poser à la main, jamais par nos scripts).
 
 ## 4. Descente EL1 et entrée XNU
 
