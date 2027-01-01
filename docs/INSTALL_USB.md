@@ -67,10 +67,14 @@ Vérifie dans l'ordre :
 3. **Écran « Invalid external disk »** : format rejeté (voir ci-dessus) —
    reflash avec le dépôt à jour ; `install.sh` vérifie désormais la clé
    après écriture (GPT + début de KERN-A identiques à l'image).
-4. **Écran noir après Ctrl+U** : **normal en phase sonde** — le stage0
-   n'écrit rien à l'écran, uniquement sur l'UART0 (journal stage0,
-   cf. `BOOT_PROCESS.md`). Sans adaptateur série USB-C, aucun verdict
-   visuel n'est possible à ce stade.
+4. **Après Ctrl+U, motif de test ou écran noir** : depthcharge éteint
+   l'écran au handoff (backlight off, eDP muet, rail panneau coupé) ; le
+   stage0 le restaure (rail → dé-mute eDP → motif dans le FB coreboot →
+   OVL → backlight, `boot/stage0/display.c`) avant de boucler en sonde.
+   Bandes de couleur visibles = chaîne d'affichage restaurée. Si
+   l'écran reste noir, le journal UART0 (`display_*=...`) dira où la
+   restauration s'est arrêtée : c'est ce journal qu'il faut rapporter.
+   Sans adaptateur série USB-C, aucun verdict fin n'est possible.
 
 ## Stage 2 (optionnel, reconstruction sur l'appareil)
 

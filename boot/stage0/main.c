@@ -23,6 +23,7 @@
 #include "uart.h"
 #include "fdt_min.h"
 #include "sha256.h"
+#include "display.h"
 
 #define CM1406_DRAM_BASE 0x40000000ull
 #define CM1406_GICD_BASE 0x0C000000ull
@@ -128,6 +129,13 @@ static void __attribute__((noreturn)) jump_el1(uint64_t entry, uint64_t x0_arg) 
     __builtin_unreachable();
 }
 
+/* Fin de sonde : restaure l'écran (depthcharge l'éteint au handoff),
+ * puis boucle WFI — le motif reste affiché, le journal UART continue. */
+static void hang_after_display(void) {
+    cm1406_display_restore();
+    for (;;) { __asm__ volatile("wfi"); }
+}
+
 void cm1406_stage0_main(const void *fdt) {
     cm1406_uart_init();
     cm1406_uart_puts("\n=== CM1406 stage0 (MT8189/Tarkin) ===\n");
@@ -164,7 +172,7 @@ void cm1406_stage0_main(const void *fdt) {
     if (magic != CM1406_BUNDLE_MAGIC) {
         cm1406_uart_puts("bundle=ABSENT (phase sonde uniquement)\n");
         cm1406_uart_puts("stage0: WFI (fin de sonde)\n");
-        for (;;) { __asm__ volatile("wfi"); }
+        hang_after_display();
     }
     struct cm1406_bundle_hdr hdr;
     const uint8_t *src = bundle;
@@ -183,21 +191,22 @@ void cm1406_stage0_main(const void *fdt) {
     log_kv_u64("bundle_sha256_ok", (uint64_t)sha_ok, 1);
     if (!sha_ok) {
         cm1406_uart_puts("stage0: bundle rejeté (SHA-256 invalide), WFI\n");
-        for (;;) { __asm__ volatile("wfi"); }
+        hang_after_display();
     }
     if (!(hdr.flags & 1u)) {
         cm1406_uart_puts("stage0: bundle valide mais saut XNU non activé (flags&1=0), WFI\n");
-        for (;;) { __asm__ volatile("wfi"); }
+        hang_after_display();
     }
 
     cm1406_uart_puts("stage0: chargement des segments kernelcache...\n");
     uint64_t phys_base = hdr.phys_base ? hdr.phys_base : mem_addr;
     if (load_kernelcache(bundle + hdr.kernelcache_off, hdr.kernelcache_size, phys_base) != 0) {
         cm1406_uart_puts("stage0: échec chargement segments, WFI\n");
-        for (;;) { __asm__ volatile("wfi"); }
+        hang_after_display();
     }
     dsb();
     isb();
+    cm1406_display_restore();
     cm1406_uart_puts("stage0: saut EL1 -> XNU\n");
 
     /* Convention d'entrée du shim EL1 (voir macos/cm1406/xnu) :
