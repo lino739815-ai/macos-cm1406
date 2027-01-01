@@ -1,0 +1,92 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# cm1406-install — Stage 2 (sur l'appareil, shell ChromeOS dev ou shell stage0).
+#
+# Installe le payload CM1406 (FIT stage0 [+ bundle XNU]) sur une clé USB
+# externe, dans le format attendu par installer/tools/make_usb.py.
+# SÉCURITÉ :
+#   - cible = clé USB externe uniquement (jamais mmcblk0/eMMC interne) ;
+#   - dry-run par défaut (--dry-run affiche le plan, ne touche à rien) ;
+#   - confirmation explicite "INSTALLER" requise pour écrire ;
+#   - vérifie la carte (google,tarkin) quand /sys est disponible.
+set -eu
+
+PROG=$(basename "$0")
+DRYRUN=1
+TARGET=""
+FIT=""
+DATA_TAR=""
+
+usage() {
+  echo "usage: $PROG --fit payload.fit [--data system.tar.gz] --target /dev/sdX [--execute]"
+  echo "  sans --execute : aperçu (dry-run). Écriture seulement avec --execute"
+  echo "  et confirmation 'INSTALLER'. Cible USB externe uniquement."
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --fit) FIT=$2; shift 2 ;;
+    --data) DATA_TAR=$2; shift 2 ;;
+    --target) TARGET=$2; shift 2 ;;
+    --execute) DRYRUN=0; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "$PROG: option inconnue: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+[ -n "$FIT" ] && [ -n "$TARGET" ] || { usage >&2; exit 2; }
+[ -f "$FIT" ] || { echo "$PROG: FIT introuvable: $FIT" >&2; exit 1; }
+
+# Garde-fous carte/cible
+case "$TARGET" in
+  /dev/mmcblk*|/dev/nvme*|/dev/sda)
+    echo "$PROG: REFUS — cible interne/interdite: $TARGET" >&2; exit 1 ;;
+  /dev/sd*)
+    : ;;
+  *)
+    echo "$PROG: REFUS — cible non-USB: $TARGET" >&2; exit 1 ;;
+esac
+
+if [ -r /sys/firmware/devicetree/base/compatible ]; then
+  COMPAT=$(tr -d '\0' < /sys/firmware/devicetree/base/compatible || true)
+  case "$COMPAT" in
+    *tarkin*|*skywalker*) echo "$PROG: carte détectée: $COMPAT" ;;
+    *) echo "$PROG: AVERTISSEMENT carte inconnue: $COMPAT (attendu google,tarkin)" ;;
+  esac
+fi
+
+echo "$PROG: plan:"
+echo "  FIT       : $FIT ($(wc -c < "$FIT" | tr -d ' ') octets)"
+echo "  DATA tar  : ${DATA_TAR:-aucun}"
+echo "  cible USB : $TARGET"
+if [ "$DRYRUN" = 1 ]; then
+  echo "$PROG: dry-run — rien n'est écrit. Relancer avec --execute pour appliquer."
+  exit 0
+fi
+
+printf "%s" "Taper INSTALLER pour écrire sur $TARGET : "
+read -r ANS
+[ "$ANS" = "INSTALLER" ] || { echo "$PROG: annulé."; exit 1; }
+
+# Construction de l'image dans un fichier temporaire puis copie vérifiée.
+TMPIMG=$(mktemp /tmp/cm1406-usb.XXXXXX.img)
+trap 'rm -f "$TMPIMG"' EXIT INT TERM
+python3 - "$FIT" "$DATA_TAR" "$TMPIMG" <<'PYEOF'
+import sys
+sys.path.insert(0, "/usr/local/cm1406/installer/tools")
+from make_usb import build
+fit, data, out = sys.argv[1], (sys.argv[2] or None), sys.argv[3]
+info = build(fit, out, data, size_mib=1024)
+print(info["sha256"])
+PYEOF
+SHA=$(sha256sum "$TMPIMG" | cut -d' ' -f1)
+echo "$PROG: image construite sha256=$SHA"
+echo "$PROG: écriture vers $TARGET ..."
+if command -v dd >/dev/null 2>&1; then
+  dd if="$TMPIMG" of="$TARGET" bs=4M status=progress conv=fsync
+else
+  cat "$TMPIMG" > "$TARGET"
+fi
+sync
+echo "$PROG: terminé. Boot : clé branchée, Ctrl+U (mode développeur)."
+echo "$PROG: journal stage0 attendu sur UART0 — brancher un adaptateur série USB-C si disponible."

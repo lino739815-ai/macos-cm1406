@@ -1,266 +1,209 @@
-"""Minimal Flat Device Tree (FDT / DTB) reader — Python standard library only.
+"""Parseur et constructeur DTB (flattened device tree) minimal, stdlib uniquement.
 
-Why this exists: MEDIATEK MAC must analyse the device tree of the Tarkin Chromebook
-without depending on `dtc`, `fdtdump`, or any package. The parser is intentionally
-small, strict, and fully unit-tested (tests/test_fdt.py).
-
-It never writes anything and never executes device-specific code.
+Utilisé pour : lire le DT ChromeOS extrait de l'image de recovery (extract_dtb.py),
+fabriquer la FIT depthcharge (boot/fit) et les fixtures de test.
+Format : libfdt (token FDT_BEGIN_NODE=1, END_NODE=2, PROP=3, NOP=4, END=9).
 """
-
 from __future__ import annotations
 
 import struct
-from pathlib import Path
-from typing import Iterator
 
-MAGIC = 0xD00DFEED
-HEADER_SIZE = 40  # 10 big-endian u32, FDT version >= 17
-
-TOK_BEGIN_NODE = 1
-TOK_END_NODE = 2
-TOK_PROP = 3
-TOK_NOP = 4
-TOK_END = 9
+FDT_MAGIC = 0xD00DFEED
+FDT_BEGIN_NODE = 1
+FDT_END_NODE = 2
+FDT_PROP = 3
+FDT_NOP = 4
+FDT_END = 9
+FDT_VERSION = 17
+FDT_LAST_COMP_VERSION = 16
 
 
-class FdtError(Exception):
-    """Raised when a blob is not a valid FDT, or is truncated."""
+class FDTError(ValueError):
+    pass
 
 
-def _align4(offset: int) -> int:
-    return (offset + 3) & ~3
-
-
-def _cstr(raw: bytes) -> bytes:
-    return raw.split(b"\x00", 1)[0]
-
-
-class Property:
-    """A named property whose value is raw bytes (DTB properties are untyped)."""
-
-    __slots__ = ("name", "value")
-
-    def __init__(self, name: str, value: bytes) -> None:
-        self.name = name
-        self.value = value
-
-    def as_string(self) -> str:
-        return _cstr(self.value).decode("utf-8", "replace")
-
-    def as_strlist(self) -> list[str]:
-        return [s.decode("utf-8", "replace") for s in self.value.split(b"\x00") if s]
-
-    def as_u32(self) -> list[int]:
-        if len(self.value) % 4:
-            raise FdtError(f"property {self.name!r} is not a u32 array")
-        return list(struct.unpack(f">{len(self.value) // 4}I", self.value))
-
-    def __repr__(self) -> str:  # pragma: no cover - debugging aid
-        return f"Property({self.name!r}, {self.value!r})"
+def _align4(x: int) -> int:
+    return (x + 3) & ~3
 
 
 class Node:
-    """A device tree node: a name, ordered properties, and ordered children."""
+    __slots__ = ("name", "props", "children")
 
-    __slots__ = ("name", "parent", "props", "children")
-
-    def __init__(self, name: str, parent: "Node | None" = None) -> None:
+    def __init__(self, name=""):
         self.name = name
-        self.parent = parent
-        self.props: dict[str, Property] = {}
-        self.children: list[Node] = []
+        self.props = {}  # name -> bytes
+        self.children = []
 
-    # -- identity ---------------------------------------------------------
-    @property
-    def basename(self) -> str:
-        """Node name without the unit address (``mmc@11230000`` -> ``mmc``)."""
-        return self.name.split("@", 1)[0]
+    def child(self, name):
+        for c in self.children:
+            if c.name == name:
+                return c
+        return None
 
-    @property
-    def path(self) -> str:
-        if self.parent is None:
-            return "/"
-        parts: list[str] = []
-        node: Node | None = self
-        while node is not None and node.parent is not None:
-            parts.append(node.name)
-            node = node.parent
-        return "/" + "/".join(reversed(parts))
+    def find_path(self, path):
+        node = self
+        for part in path.strip("/").split("/") if path.strip("/") else []:
+            node = node.child(part)
+            if node is None:
+                return None
+        return node
 
-    # -- access -----------------------------------------------------------
-    def get(self, name: str) -> Property | None:
-        return self.props.get(name)
-
-    def string(self, name: str, default: str = "") -> str:
-        prop = self.props.get(name)
-        return prop.as_string() if prop else default
-
-    def strlist(self, name: str) -> list[str]:
-        prop = self.props.get(name)
-        return prop.as_strlist() if prop else []
-
-    def u32(self, name: str, default: list[int] | None = None) -> list[int]:
-        prop = self.props.get(name)
-        if prop is None:
-            return list(default or [])
-        return prop.as_u32()
-
-    def compatible(self) -> list[str]:
-        return self.strlist("compatible")
-
-    def is_compatible_with(self, *names: str) -> bool:
-        return any(name in self.compatible() for name in names)
-
-    def walk(self) -> Iterator["Node"]:
-        yield self
-        for child in self.children:
-            yield from child.walk()
-
-    def cells(self, address_cells: bool) -> int:
-        """Read #address-cells / #size-cells, defaulting to the DT spec (2 / 1)."""
-        key = "#address-cells" if address_cells else "#size-cells"
-        prop = self.props.get(key)
-        if prop is not None:
-            values = prop.as_u32()
-            if values:
-                return values[0]
-        if self.parent is not None:
-            return self.parent.cells(address_cells)
-        return 2 if address_cells else 1
-
-    def reg(self) -> list[tuple[int, int]]:
-        """Decode ``reg`` using the *parent* bus cell counts. Best effort by design."""
-        prop = self.props.get("reg")
-        if prop is None or self.parent is None:
+    def prop_u32s(self, name):
+        raw = self.props.get(name)
+        if raw is None or len(raw) % 4:
             return []
-        words = prop.as_u32()
-        a_cells = self.parent.cells(True)
-        s_cells = self.parent.cells(False)
-        stride = a_cells + s_cells
-        if stride <= 0 or len(words) % stride:
-            raise FdtError(f"reg of {self.path} does not match its parent cells")
-        out: list[tuple[int, int]] = []
-        for i in range(0, len(words), stride):
-            base = 0
-            for word in words[i : i + a_cells]:
-                base = (base << 32) | word
-            size = 0
-            for word in words[i + a_cells : i + stride]:
-                size = (size << 32) | word
-            out.append((base, size))
-        return out
+        return list(struct.unpack(f">{len(raw)//4}I", raw)) if raw else []
 
-    def __repr__(self) -> str:  # pragma: no cover - debugging aid
-        return f"Node({self.path!r}, props={len(self.props)}, children={len(self.children)})"
+    def prop_str(self, name):
+        raw = self.props.get(name)
+        if not raw:
+            return ""
+        return raw.split(b"\x00", 1)[0].decode("utf-8", "replace")
+
+    def __repr__(self):
+        return f"Node({self.name!r}, props={list(self.props)}, children={len(self.children)})"
 
 
-def parse(data: bytes) -> Node:
-    """Parse an FDT blob and return its root node."""
-    if len(data) < HEADER_SIZE:
-        raise FdtError("blob shorter than an FDT header")
-    (
-        magic,
-        totalsize,
-        off_struct,
-        off_strings,
-        _off_rsvmap,
-        version,
-        _last_comp,
-        _boot_cpuid,
-        size_strings,
-        size_struct,
-    ) = struct.unpack_from(">10I", data, 0)
-
-    if magic != MAGIC:
-        raise FdtError(f"bad magic 0x{magic:08x} (expected 0x{MAGIC:08x})")
-    if version < 17:
-        raise FdtError(f"FDT version {version} unsupported (need >= 17)")
+def parse_dtb(data: bytes) -> Node:
+    if len(data) < 40:
+        raise FDTError("DTB trop court")
+    (magic, totalsize, off_struct, off_strings, off_rsv, version, last_comp,
+     boot_cpuid, size_strings, size_struct) = struct.unpack_from(">10I", data, 0)
+    if magic != FDT_MAGIC:
+        raise FDTError(f"magic DTB invalide: {magic:#010x}")
     if totalsize > len(data):
-        raise FdtError(f"totalsize {totalsize} exceeds blob length {len(data)}")
-    if off_struct + size_struct > len(data) or off_strings + size_strings > len(data):
-        raise FdtError("structure or strings block out of bounds")
-
-    block = data[off_struct : off_struct + size_struct]
+        raise FDTError(f"totalsize {totalsize} > données {len(data)}")
     strings = data[off_strings : off_strings + size_strings]
+    struct_end = off_struct + size_struct
 
-    root: Node | None = None
-    stack: list[Node] = []
-    pos = 0
+    def get_str(idx):
+        if idx >= len(strings):
+            raise FDTError("offset de chaîne hors limites")
+        end = strings.find(b"\x00", idx)
+        return strings[idx : end if end >= 0 else len(strings)].decode("utf-8", "replace")
 
-    while pos < len(block):
-        (token,) = struct.unpack_from(">I", block, pos)
-        pos += 4
-
-        if token == TOK_BEGIN_NODE:
-            end = block.find(b"\x00", pos)
+    root = None
+    stack = []
+    off = off_struct
+    while off + 4 <= struct_end:
+        (token,) = struct.unpack_from(">I", data, off)
+        off += 4
+        if token == FDT_BEGIN_NODE:
+            end = data.find(b"\x00", off, struct_end)
             if end < 0:
-                raise FdtError("unterminated node name")
-            name = block[pos:end].decode("utf-8", "replace") or "/"
-            pos = _align4(end + 1)
-            node = Node(name, stack[-1] if stack else None)
+                raise FDTError("nom de nœud non terminé")
+            name = data[off:end].decode("utf-8", "replace")
+            off = _align4(end + 1)  # end+1 relatif au début du blob : l'alignement FDT est sur le token suivant
+            # _align4 ci-dessus est sur l'offset absolu dans le blob structuré, conforme libfdt (offsets absolus depuis le début du bloc struct, lui-même aligné 4)
+            node = Node(name)
             if stack:
                 stack[-1].children.append(node)
             elif root is None:
                 root = node
-            else:
-                raise FdtError("second root node")
             stack.append(node)
-
-        elif token == TOK_END_NODE:
-            if not stack:
-                raise FdtError("END_NODE without BEGIN_NODE")
-            stack.pop()
-
-        elif token == TOK_PROP:
-            length, nameoff = struct.unpack_from(">II", block, pos)
-            pos += 8
-            if nameoff >= len(strings):
-                raise FdtError("property name offset out of bounds")
-            end = strings.find(b"\x00", nameoff)
-            if end < 0:
-                raise FdtError("unterminated property name")
-            name = strings[nameoff:end].decode("utf-8", "replace")
-            if pos + length > len(block):
-                raise FdtError(f"property {name!r} value out of bounds")
-            value = block[pos : pos + length]
-            pos = _align4(pos + length)
-            if not stack:
-                raise FdtError(f"property {name!r} outside a node")
-            stack[-1].props[name] = Property(name, value)
-
-        elif token == TOK_NOP:
+        elif token == FDT_END_NODE:
+            if stack:
+                stack.pop()
+        elif token == FDT_PROP:
+            if off + 8 > struct_end or not stack:
+                raise FDTError("propriété hors limites")
+            length, nameoff = struct.unpack_from(">II", data, off)
+            off += 8
+            if off + length > struct_end:
+                raise FDTError("valeur de propriété hors limites")
+            value = bytes(data[off : off + length])
+            off += _align4(length)
+            stack[-1].props[get_str(nameoff)] = value
+        elif token == FDT_NOP:
             continue
-
-        elif token == TOK_END:
+        elif token == FDT_END:
             break
-
         else:
-            raise FdtError(f"unknown token {token} at offset {pos - 4}")
-
+            raise FDTError(f"token inconnu {token} à {off-4}")
     if root is None:
-        raise FdtError("no root node found")
-    if stack:
-        raise FdtError("unbalanced nodes: missing END_NODE")
+        raise FDTError("aucun nœud racine")
     return root
 
 
-def load(path: str | Path) -> Node:
-    return parse(Path(path).read_bytes())
+def find_dtbs(data: bytes):
+    """Balaye un blob pour toutes les signatures DTB plausibles. Retourne [(offset, totalsize)]."""
+    out = []
+    needle = struct.pack(">I", FDT_MAGIC)
+    start = 0
+    while True:
+        i = data.find(needle, start)
+        if i < 0:
+            break
+        if i + 40 <= len(data):
+            totalsize = struct.unpack_from(">I", data, i + 4)[0]
+            version = struct.unpack_from(">I", data, i + 20)[0]
+            if 40 <= totalsize <= len(data) - i and 16 <= version <= 17:
+                out.append((i, totalsize))
+        start = i + 4
+    return out
 
 
-def find_nodes(root: Node, *compatible: str) -> list[Node]:
-    return [node for node in root.walk() if node.is_compatible_with(*compatible) and node.parent]
+class Builder:
+    """Construit un DTB : racine + nœuds + propriétés (strings dédoublonnées)."""
 
+    def __init__(self):
+        self._strings = bytearray(b"\x00")
+        self._string_offsets = {"": 0}
+        self._body = bytearray()
 
-def find_path(root: Node, path: str) -> Node | None:
-    if path in ("/", ""):
-        return root
-    node = root
-    for part in path.strip("/").split("/"):
-        for child in node.children:
-            if child.name == part:
-                node = child
-                break
-        else:
-            return None
-    return node
+    def _str_off(self, s: str) -> int:
+        if s not in self._string_offsets:
+            self._string_offsets[s] = len(self._strings)
+            self._strings += s.encode() + b"\x00"
+        return self._string_offsets[s]
+
+    def begin(self, name: str) -> "Builder":
+        self._body += struct.pack(">I", FDT_BEGIN_NODE) + name.encode() + b"\x00"
+        while len(self._body) % 4:
+            self._body += b"\x00"
+        return self
+
+    def end_node(self) -> "Builder":
+        self._body += struct.pack(">I", FDT_END_NODE)
+        return self
+
+    def finish(self) -> "Builder":
+        """Ferme le nœud courant (racine incluse) par FDT_END_NODE ; build() ajoute FDT_END."""
+        return self.end_node()
+
+    def prop(self, name: str, value: bytes) -> "Builder":
+        self._body += struct.pack(">III", FDT_PROP, len(value), self._str_off(name)) + value
+        while len(self._body) % 4:
+            self._body += b"\x00"
+        return self
+
+    def prop_u32(self, name: str, *values: int) -> "Builder":
+        return self.prop(name, struct.pack(f">{len(values)}I", *[v & 0xFFFFFFFF for v in values]))
+
+    def prop_u64(self, name: str, *values: int) -> "Builder":
+        return self.prop(name, struct.pack(f">{len(values)}Q", *[v & 0xFFFFFFFFFFFFFFFF for v in values]))
+
+    def prop_str(self, name: str, value: str) -> "Builder":
+        return self.prop(name, value.encode() + b"\x00")
+
+    def prop_empty(self, name: str) -> "Builder":
+        return self.prop(name, b"")
+
+    def build(self, boot_cpuid: int = 0) -> bytes:
+        struct_block = bytes(self._body) + struct.pack(">I", FDT_END)
+        while len(struct_block) % 4:
+            struct_block += b"\x00"
+        header_size = 40
+        rsv_size = 16  # une entrée vide (0,0)
+        off_mem_rsv = header_size
+        off_struct = off_mem_rsv + rsv_size
+        off_strings = off_struct + len(struct_block)
+        totalsize = off_strings + len(self._strings)
+        totalsize = (totalsize + 3) & ~3  # totalsize doit décrire le blob final, padding inclus
+        header = struct.pack(
+            ">10I", FDT_MAGIC, totalsize, off_struct, off_strings, off_mem_rsv,
+            FDT_VERSION, FDT_LAST_COMP_VERSION, boot_cpuid, len(self._strings), len(struct_block),
+        )
+        rsv = struct.pack(">QQ", 0, 0)
+        blob = header + rsv + struct_block + bytes(self._strings)
+        return blob + b"\x00" * (totalsize - len(blob))

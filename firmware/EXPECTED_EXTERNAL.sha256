@@ -1,0 +1,5 @@
+# Fichiers EXTERNES (non redistribuables, fournis par l'utilisateur, hors dépôt).
+# Remplir les SHA-256 après extraction locale. Exemples :
+#   mediatek/mt8189/scp.img     (SCP MT8189, depuis la recovery ChromeOS TARKIN)
+#   kernelcache.release.vma2    (depuis l'IPSW VMAPPLE fourni par l'utilisateur)
+#   trustcache.bin              (généré localement, jamais commité)

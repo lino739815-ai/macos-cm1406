@@ -1,163 +1,104 @@
-# MEDIATEK MAC
+# macos-cm1406 — macOS ARM64 sur ASUS Chromebook CM14 (MT8189 / Tarkin)
 
-**Recherche sur la possibilité de faire tourner macOS nativement sur un ASUS Chromebook
-CM14 (CM1406), MediaTek MT8189, carte `google,tarkin`.**
+**Portage de macOS (noyau XNU ARM64) sur ASUS Chromebook CM14 `CM1406`
+(MediaTek MT8189, carte `google,tarkin`), reconstruit de zéro sur le modèle
+du projet [`macos_n1x`](https://github.com/merckhung/macos_n1x) : payload de
+boot EL2→EL1, shim noyau, kext SoC, framebuffer, démons utilisateurs,
+installeur en 3 étapes.**
 
-> **État réel du projet, en une phrase : rien ne démarre.** Aucun noyau macOS n'a été
-> exécuté sur cette machine, par ce projet ni, à notre connaissance, par quiconque
-> publiquement. Ce dépôt contient une analyse, des outils de mesure et un payload de
-> diagnostic — pas un système d'exploitation. Le test de boot Linux minimaliste en cours
-est décrit juste ci-dessous ; l'étude macOS suit après.
----
+> [!CAUTION]
+> **État réel : rien ne démarre encore.** Aucun noyau macOS n'a été exécuté
+> sur CM1406, par ce projet ni, à notre connaissance, par quiconque
+> publiquement. Ce dépôt contient le **payload de sonde** (bootable en
+> `Ctrl+U` sur clé USB), les outils et les **pilotes en développement** —
+> pas un système d'exploitation. Le premier livrable vérifiable est le
+> journal UART du stage0 (voir `docs/BOOT_PROCESS.md`). Lisez
+> `docs/FEASIBILITY.md` avant de croire quoi que ce soit.
 
-## Lancer le test de boot (phase de test en cours)
+## Pourquoi une reconstruction ?
 
-> Le chantier actif n'est plus l'étude macOS ci-dessous : c'est **faire démarrer
-> un Linux minimaliste sur le CM1406, depuis une clé USB**, puis l'y installer
-> depuis le shell vt2. Tout se fait depuis les fichiers de ce dépôt — aucune
-> Release à télécharger. Statut : `[EXPÉRIMENTAL]` — la construction du `.img`
-> est vérifiée par tests et par CI ; le boot sur le matériel est ce que ce test
-> doit confirmer (ou infirmer).
+L'ancien contenu de ce dépôt partait d'une étude de faisabilité. La
+reconstruction repart de zéro en suivant l'architecture du projet N1X
+(qui fait tourner macOS 27 nu sur un ASUS ProArt P14 NVIDIA N1X), **avec
+les données réelles du CM1406 extraites des DTS amont** (Google, GPL-2.0
+OR MIT) : registres, IRQ, variantes de SKU — rien n'est inventé.
 
-### 0. Prérequis
-
-- CM1406 en **mode développeur** (message « OS verification is OFF » au démarrage).
-- Une clé USB **≥ 8 Go** (elle sera effacée). N'utilisez jamais le disque interne.
-- Un PC avec Python 3 pour construire le `.img` (ou le CM1406 lui-même : méthode A
-  du protocole, plus longue).
-
-### 1. Activer le boot USB (une seule fois, à la main)
-
-Dans le shell développeur ChromeOS (Ctrl+Alt+T → `shell`) :
-
-```sh
-sudo crossystem dev_boot_signed_only=0
-sudo crossystem dev_boot_usb=1        # si la variable est inconnue : dev_boot_external=1
-crossystem dev_boot_usb dev_boot_signed_only   # doit afficher « 1 » puis « 0 »
-```
-
-Ces flags ne sont jamais réglés par nos scripts (règle du dépôt) : c'est vous
-qui les posez, explicitement.
-
-### 2. Construire le `.img`
-
-- **Windows** : double-clic sur `tools\windows\build.bat` → `cm1406-shell.img`.
-- **Linux/macOS** : `python3 tools/windows/build_img.py --out cm1406-shell.img`.
-
-Le build télécharge l'image de recovery officielle Google (board TARKIN, md5
-vérifié), re-signe le noyau stock en Python pur et assemble le `.img` (GPT :
-p1 = noyau signé, relu et vérifié dans l'image ; p2 = rootfs). Comptez ~10 Go
-d'espace libre la première fois. Détails : `tools/windows/README.md` ;
-protocole complet : `docs/PROTOCOLE_TEST_USB.md`.
-
-### 3. Flasher la clé
-
-Avec balenaEtcher ou Rufus, ou :
-
-```sh
-dd if=cm1406-shell.img of=/dev/sdX bs=4M status=progress   # sdX = votre clé, vérifiez avec lsblk
-```
-
-### 4. Boot de test
-
-Éteignez le CM1406, clé branchée, allumez, **Ctrl+U** à l'écran « OS verification
-is OFF ». Attendu : le noyau ChromeOS stock démarre et un shell interactif apparaît
-(prompt `cm1406:~#`, console et tty1 ; Ctrl+Alt+F2 = vt2, F3 = vt3). Essayez :
-`lsblk`, `df -h`, `dmesg`, `installer` (menu J1, fonctions stub), puis `reboot`
-ou `poweroff` pour quitter.
-
-### 5. Installer CM1406 Linux sur la clé (depuis vt2)
-
-Ctrl+Alt+F2, puis :
-
-```sh
-install-linux --dry-run   # aperçu du plan, rien n'est modifié
-install-linux             # installe ; confirmation en tapant INSTALLER
-```
-
-Le script suit la même procédure que `install.sh` de boot-nixos-on-cm1406 :
-préflight (carte, boot USB), choix du disque USB (clé de boot par défaut, une
-2e clé USB possible, disque interne toujours refusé), artefact système
-(`system.tar.gz` + sha256) copié et vérifié en RAM, GPT frais, formatage ext4,
-noyau copié et vérifié, dépaquetage, reboot proposé. Au boot suivant, la bannière
-annonce « CM1406 Linux (installe sur cette cle USB) » et le shell est déjà là.
-
-### 6. Si ça ne démarre pas
-
-- Journal de session : partition 2 de la clé, `/var/log/installer-boot.log`
-  (lisible en montant la partition INSTALLER sous ChromeOS).
-- Revérifiez l'étape 1 (flags), une clé ≥ 8 Go, et reconstruisez le `.img`.
-- Pour restaurer les flags après les tests :
-  `sudo crossystem dev_boot_usb=0 dev_boot_signed_only=1`.
-
-## Résultat de l'étude
-
-| Question | Réponse | Détail |
+| | N1X (référence) | CM1406 (ici) |
 |---|---|---|
-| Le noyau ARM64 d'Apple peut-il tourner sur un CPU ARMv8.2 non-Apple ? | **oui, sur au moins une plateforme** (Raspberry Pi 5, projet Pectin) | `docs/PROJECT_COMPARISON.md` |
-| Peut-il tourner sur MT8189 avec le firmware d'origine ? | **non démontré** — 4 verrous mesurables | `docs/FEASIBILITY.md` §9.2 |
-| Un bureau macOS accéléré est-il possible sur Mali-G57 ? | **non en l'état** : aucun pilote Metal pour Mali n'existe | `docs/GRAPHICS.md` |
-| Anathema est-il réutilisable ? | **non** pour ARM64 (projet x86_64) ; utile comme méthode | `docs/PROJECT_COMPARISON.md` |
-| Un chargeur UEFI peut-il être utilisé ? | **non** : la plateforme n'a pas d'UEFI | `docs/BOOT_PROCESS.md` §7 |
+| Plateforme | ASUS ProArt P14, NVIDIA N1X (GB20B) | ASUS CM14, MediaTek MT8189 |
+| Firmware | UEFI (pas de Secure Boot requis) | coreboot + TF-A + depthcharge (dev mode) |
+| Chargeur | `n1xboot.efi` + `n1xboot.elf` | FIT depthcharge + `boot/stage0` |
+| GPU | NVIDIA Blackwell → Metal natif (`NVMetal`) | Mali-G57 → **aucun Metal** (`BLOCKED`) |
+| Wi-Fi | MT7925 | MT7925 (même puce, mêmes firmwares) |
+| Bureau | accéléré | framebuffer linéaire seul candidat |
 
-**Conclusion honnête** : un portage complet n'est pas réalisable à court terme, et le
-facteur limitant n'est pas le CPU mais **le GPU** et l'absence de chemin d'affichage non
-accéléré sur macOS ARM64. Ce qui reste utile et réversible : **mesurer la plateforme**.
+## Démarrage rapide (phase sonde)
 
-## Documents
+```sh
+pip install ziglang
+scripts/build_all.sh        # stage0 + FIT + image USB dans build/
+scripts/check.sh            # tests, matrice, sécurité, build stage0
+```
 
-| Document | Contenu |
+Écrivez `build/cm1406-usb.img` sur une clé USB externe (≥ 1 Go, effacée),
+activez le mode développeur sur le CM1406, posez les flags à la main :
+
+```sh
+sudo crossystem dev_boot_usb=1 dev_boot_signed_only=0
+```
+
+Clé branchée, extinction, allumage, **Ctrl+U**. Attendu (phase sonde) :
+le journal du stage0 sur l'UART0 — EL courant, registres ID, `CNTFRQ`,
+mémoire, GIC. Protocole complet : `docs/INSTALL_USB.md`,
+`docs/BOOT_PROCESS.md`.
+
+## Matériel (extraits DTS — détail dans `docs/HARDWARE.md`)
+
+- **CPU** : 6× Cortex-A55 @2,0 GHz + 2× Cortex-A78, ARMv8.2, PSCI-1.0 (SMC).
+- **GICv3** : dist `0x0C000000`, redist `0x0C400000` ; **timer** PPI 13/14/11/10.
+- **eMMC** MSDC `0x11230000` (HS200) ; **USB** 5× xHCI (SSUSB0..4 + hub interne) ;
+  **PCIe** `0x112F0000` → **MT7925** Wi-Fi 7/BT.
+- **GPU** Mali-G57 Valhall JM — `BLOCKED` (pas de Metal).
+- **Écran** eDP 4 voies HBR2 + backlight PWM ; HDMI via IT61620 ; DP USB-C.
+- **Audio** AFE + **RT5650** (DTS Tarkin) ; clavier via cros_ec SPI0
+  (variantes US/CA-FR) ; pavé/tactile par sondage de variantes.
+
+## Architecture du dépôt
+
+| Path | Contenu |
 |---|---|
-| [`docs/FEASIBILITY.md`](docs/FEASIBILITY.md) | rapport de faisabilité, verrous V1–V4, conclusion argumentée |
-| [`docs/HARDWARE.md`](docs/HARDWARE.md) | plateforme Tarkin, matrice de compatibilité générée, données à vérifier |
-| [`docs/PROJECT_COMPARISON.md`](docs/PROJECT_COMPARISON.md) | Pectin vs Anathema vs Tarkin, verdicts `REUTILISABLE`/`ADAPTABLE`/`INCOMPATIBLE`/`NON VERIFIE` |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | architecture cible et organisation du dépôt |
-| [`docs/BOOT_PROCESS.md`](docs/BOOT_PROCESS.md) | chaîne coreboot/depthcharge, FIT/vboot, protocole de test |
-| [`docs/INSTALLER_USB.md`](docs/INSTALLER_USB.md) | clé USB bootable CM1406 éprouvée sur Linux (codebutnotnerd) et transposition honnête vers un installateur macOS |
-| [`docs/PROTOCOLE_TEST_USB.md`](docs/PROTOCOLE_TEST_USB.md) | protocole d'essai de boot J1 pour un tiers : préparation, signature sur machine, journal de bord |
-| [`docs/GRAPHICS.md`](docs/GRAPHICS.md) | Mali-G57, framebuffer → Metal, pourquoi c'est bloqué |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | jalons J0–J6, statuts, critères d'arrêt |
-| [`docs/etude-portage-macos-cm1406.md`](docs/etude-portage-macos-cm1406.md) | analyse détaillée de départ (document de travail) |
-| [`docs/prompt-agent-portage-cm1406.md`](docs/prompt-agent-portage-cm1406.md) | prompts d'exécution pour agents |
-| [`docs/ALTERNATIVES.md`](docs/ALTERNATIVES.md) | si le but est d'**utiliser** macOS : les voies réalistes, et pourquoi le CM1406 n'en est pas une |
-| [`docs/ANATHEMA_TRANSFER.md`](docs/ANATHEMA_TRANSFER.md) | ce qui se transfère d'Anathema vers ARM64 (et ce qui ne se transfère pas) |
+| `boot/stage0/` | payload depthcharge (sonde UART puis descente EL1) |
+| `boot/fit/` | assembleur de bundle + constructeur FIT |
+| `macos/cm1406/soc/` | pilotes SoC MT8189 (plateforme, eMMC, USB, PCIe, EC, I2C-HID, eDP, HDMI, audio, batterie, Wi-Fi, GPU sonde) |
+| `macos/cm1406/xnu/` | patcher du kernelcache VMAPPLE + shim EL1 |
+| `macos/cm1406/user/` | démons (Wi-Fi, BT firmware, luminosité) |
+| `macos/graphics/` | framebuffer linéaire `IOMobileFramebufferLegacy` |
+| `macos/metal/` | plugin Metal : stub honnête `BLOCKED` (voir `docs/GRAPHICS.md`) |
+| `installer/` | stage1 hôte (USB GPT), stage2 sur l'appareil, stage3 (plists) |
+| `tools/` | DTB→ADT, `boot_args`, Mach-O, inventaire lecture seule |
+| `hardware/` | inventaire machine épinglé (`compatibility.json` → matrice) |
+| `firmware/` | firmwares MT7925 redistribuables (SHA-256) ; externe documenté |
 
-## Code
+## Statuts honnêtes
 
-| Chemin | Rôle | Statut |
-|---|---|---|
-| `tools/handoff/macho.py` | lecture Mach-O ARM64 / fat / fileset (kernelcache), lecture seule | `DEVELOPMENT` |
-| `tools/handoff/boot_args.py` | encodeur `boot_args` **ARM64** conforme à `pexpert/arm64/boot.h` (testé) | `DEVELOPMENT` |
-| `tools/device-tree/fdt.py`, `dts_scan.py`, `extract_dtb.py` | parseur DTB, résumé JSON, extraction depuis une image | `DEVELOPMENT` |
-| `tools/hardware-info/collect.sh` | inventaire ChromeOS lecture seule, identifiants masqués | `DEVELOPMENT` |
-| `tools/installer/build-usb-on-device.sh` | construit le `.img` de test sur le CM1406 (noyau stock re-signé lu sur la machine) ; livrable toujours un `.img` | `DEVELOPMENT` |
-| `tools/windows/build.bat`, `tools/windows/build_img.py` | construisent le même `.img` depuis n'importe quel PC (Python pur ; recovery Google téléchargée au build, rien de constructeur dans le dépôt) | `DEVELOPMENT` |
-| `boot/architecture/stage0/` | payload de mesure : registres CPU, DT, journal, reset PSCI | `DEVELOPMENT` (compilé sur hôte via zig cc, jamais exécuté) |
-| `boot/`, `kernel/`, `graphics/`, `hardware/` | notes d'ingénierie par domaine | `RESEARCH` |
+Aucun composant n'est `WORKING` : tout est `DEVELOPMENT`, `RESEARCH`,
+`BLOCKED` (GPU/Metal) ou `NOT POSSIBLE` (Secure Enclave), dans
+`hardware/compatibility.json`. Un statut `WORKING` exigera un journal
+reproductible (commande, date, matériel) — règle `AGENTS.md`.
 
-## Vérifier le dépôt
+## Règles du dépôt
 
-```sh
-scripts/check.sh
-```
-
-Cela exécute les tests unitaires (stdlib uniquement), vérifie que la matrice de
-compatibilité est cohérente avec `hardware/compatibility.json`, et vérifie qu'aucun script
-ne peut flasher, formater ou affaiblir le démarrage vérifié.
-
-## Règles
-
-* **Aucune écriture** sur le firmware, sur l'eMMC ou sur une partition interne. Les essais
-  se font sur une clé USB, en mode développeur.
-* **Aucun résultat inventé.** Un composant n'est `WORKING` qu'avec un journal reproductible.
-* **Aucun fichier Apple** dans le dépôt.
-
-Voir [`AGENTS.md`](AGENTS.md) et [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- **Aucune écriture** sur le firmware (la NOR du BIOS est intouchable),
+  ni sur l'eMMC interne : essais sur clé USB uniquement.
+- **Aucun fichier Apple** dans Git (kernelcache/IPSW fournis localement).
+- **Aucun résultat inventé** : compilation ≠ boot, sonde ≠ pilote prouvé.
 
 ## Licence et cadre légal
 
-Code sous MIT (`LICENSE`). Ce dépôt ne contient aucun logiciel Apple, firmware ou binaire
-constructeur. **macOS est licencié par Apple pour le matériel de marque Apple uniquement**
-(contrat macOS §2.J) : ce projet est une recherche sur le fonctionnement de la plateforme,
-pas un moyen d'installer macOS. Projet indépendant, non affilié à Apple, MediaTek, Google,
-ASUS, Pectin ou Anathema.
+Code sous MIT (`LICENSE`). Firmwares MT7925 redistribués sous
+`LICENCE.mediatek` (voir `firmware/`). Ce dépôt ne contient aucun logiciel
+Apple. **macOS est licencié par Apple pour le matériel de marque Apple
+uniquement** (contrat macOS §2.J) : projet de recherche sur le
+fonctionnement de la plateforme, pas un moyen d'installer macOS.
+Projet indépendant, non affilié à Apple, MediaTek, Google, ASUS, ni au
+projet `macos_n1x` (cité comme référence d'architecture).

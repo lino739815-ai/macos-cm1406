@@ -1,148 +1,71 @@
-# ARCHITECTURE — MEDIATEK MAC
+# ARCHITECTURE — macos-cm1406 (transposition du projet N1X sur MT8189)
 
-> **Statut** : `RESEARCH`. Architecture cible et organisation du dépôt.
-> Principe directeur : **un module sans justification technique n'existe pas**, et un module sans
-> critère de test n'entre pas dans `DEVELOPMENT`.
+Le projet de référence (`merckhung/macos_n1x`) fait démarrer macOS 27.0 nu
+sur un ASUS ProArt P14 NVIDIA N1X via : `n1xboot.efi` (UEFI) → `n1xboot.elf`
+(EL2) → XNU EL1 + AuxKC SoC + `NVMetal.bundle` + installeur 3 étapes.
+Ce dépôt transpose **la même architecture** sur le CM1406, avec les
+différences imposées par la plateforme :
 
-## 1. Architecture logique visée (théorique)
+## 1. Chaîne de démarrage (pas d'UEFI)
 
-```
-┌──────────────────────────────────────────────────────────────────────┐
-│  Firmware Google (inchangé, jamais flashé)                           │
-│  BootROM → coreboot → TF-A BL31 (EL3, PSCI) → depthcharge            │
-│  mode développeur : dev_boot_usb=1, dev_boot_signed_only=0           │
-└───────────────────────────────┬──────────────────────────────────────┘
-                                │  charge un FIT depuis USB
-                                ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│  MODULE 1 — boot/stage0  (payload ARM64, EL1 ou EL2)                 │
-│  • mesure : CurrentEL, MIDR, ID_AA64*, carte mémoire, GIC            │
-│  • journalise : UART / framebuffer firmware / ramoops / secteurs USB │
-│  • ne charge rien d'autre (jalon J0-J1)                              │
-└───────────────────────────────┬──────────────────────────────────────┘
-                                │ (jalon J2, seulement si V1–V4 le permettent)
-                                ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│  MODULE 2 — boot/handoff                                             │
-│  • conversion DT MediaTek → DT Apple                                 │
-│  • construction boot_args (version de la build macOS visée)          │
-│  • carte mémoire, trust cache, mappings, framebuffer                 │
-│  • shim EL1 : émulation des instructions ARM absentes                │
-└───────────────────────────────┬──────────────────────────────────────┘
-                                │  eret
-                                ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│  MODULE 3 — kernel/  (kernelcache VM Apple patché + pilotes injectés) │
-│  patchs par symbole · keystore logiciel · routage IRQ GICv3          │
-└───────────────────────────────┬──────────────────────────────────────┘
-                                ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│  MODULE 4 — hardware/ (pilotes, un sous-dossier par bloc)             │
-│  storage · display · usb · input · wifi · audio · power              │
-└───────────────────────────────┬──────────────────────────────────────┘
-                                ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│  MODULE 5 — graphics/  (recherche uniquement)                        │
-│  framebuffer → 2D → 3D → Metal. Aucune échéance.                     │
-└──────────────────────────────────────────────────────────────────────┘
+```text
+coreboot -> TF-A BL31 (EL3) -> depthcharge (vboot2/FIT, mode développeur)
+  └─> clé USB, partition KERN-A : FIT
+        kernel@1 = stage0 Image arm64 (+ bundle optionnel)
+        fdt@1    = DTB ChromeOS Tarkin (sonde)
+        stage0 (boot/stage0) :
+          UART0 0x11001000, sonde (EL2, ID regs, CNTFRQ, GICD_CTR, /memory)
+          └─> si bundle valide (SHA-256) : segments -> HCR_EL2(RW|APK|API,VM=0)
+                -> ERET EL1 -> XNU VMAPPLE patche (HVC->SMC vers BL31)
+                      ├─ CM1406Soc.kext (AuxKC) : Platform/GICv3, eMMC, USB, PCIe,
+                      │   EC/clavier, tactile/pavé, eDP/backlight, HDMI, AFE/RT5650,
+                      │   batterie SBS, WiFi (shm), GPU sonde
+                      ├─ CM1406Framebuffer (IOMobileFramebufferLegacy linéaire)
+                      ├─ CM1406Metal : BLOCKED (nil + journal, voir GRAPHICS)
+                      └─ démons : cm1406-wifid, cm1406-btfw, audiod, firstboot
 ```
 
-## 2. Règles d'architecture
+| Étape N1X | Équivalent CM1406 | Différence |
+|---|---|---|
+| `n1xboot.efi` + `boot.cfg` | FIT depthcharge (`boot/fit`) | pas d'UEFI : partition KERN-A signée (ou unsigned en dev) |
+| `n1xboot.elf` @EL2 | `boot/stage0` (Image arm64 @0x40080000) | même rôle : sonde puis descente EL1 |
+| sound_efi pré-UEFI | — (pas d'UEFI pre-boot audio) | audio 100 % dans la kext AFE/RT5650 |
+| kernelcache.n1x patche | `patch_xnu_cm1406.py` (HVC→SMC…) | PSCI servi par BL31 EL3, pas d'ESR HVC |
+| AuxKC `n1x-nvda.kc` | `CM1406Soc.kext` | GPU : NVDA complet → CM1406GPU **sonde seule** |
+| `NVMetal.bundle` | `CM1406Metal` (stub BLOCKED) | Mali : aucun backend n'existe |
+| Stage1/2/3 Windows+Linux | `installer/` (make_usb, stage2 sur l'appareil, stage3 plists) | pas de QEMU vmapple interne : USB depthcharge |
 
-1. **Séparation stricte mesure / exécution.** `tools/` observe et ne modifie rien ; `boot/` exécute
-   sur un support externe ; rien ne touche au firmware ni au stockage interne.
-2. **Une seule source de vérité par fait.** L'état de compatibilité vit dans
-   `hardware/compatibility.json` ; `docs/HARDWARE.md` en est généré (`scripts/gen_matrix.py`,
-   vérifié par `tests/test_matrix.py`).
-3. **Les documents sont testés.** `tests/test_docs.py` vérifie la présence des livrables et
-   l'usage des statuts autorisés.
-4. **Aucune dépendance externe non justifiée** : Python stdlib pour les outils, C11 pour le
-   payload, `make` pour la construction.
-5. **Portabilité des outils** : tout outil d'analyse doit tourner sur Linux x86_64 (poste de
-   travail) **et** sur le Chromebook (mode développeur), sans privilège particulier en lecture.
+## 2. Mémoire
+
+DRAM base `0x40000000` (DTS). Tailles 4/8 Go non mesurées : stage0 lit
+`/memory` du FDT depthcharge ; le patcher réécrit les `vmaddr` des segments
+sur `phys_base` et `mkpayload.py` scelle le bundle par SHA-256.
+Réserves DTS connues : SCP `0x50000000` (+0x2900000, Skywalker),
+AFE DMA `0x60000000` (+0x2900000). Le scanout framebuffer phase 1 est celui
+laissé par depthcharge (`boot_args.Video`), pas un carveout inventé.
 
 ## 3. Organisation du dépôt
 
-```
-.
-├── README.md                  vue d'ensemble + statut réel
-├── AGENTS.md                  règles non négociables (sécurité, preuves, licences)
-├── CONTRIBUTING.md
-├── LICENSE                    MIT (aucun logiciel Apple)
-├── docs/
-│   ├── FEASIBILITY.md         rapport de faisabilité (verrous V1–V4)
-│   ├── HARDWARE.md            plateforme Tarkin + matrice générée
-│   ├── PROJECT_COMPARISON.md  Pectin / Anathema / Tarkin, verdicts par composant
-│   ├── ARCHITECTURE.md        ce document
-│   ├── BOOT_PROCESS.md        chaîne de démarrage, FIT/vboot, protocole de test
-│   ├── GRAPHICS.md            Mali-G57, framebuffer → Metal
-│   ├── ROADMAP.md             jalons, critères d'arrêt
-│   ├── etude-portage-macos-cm1406.md   analyse détaillée (document de travail)
-│   └── prompt-agent-portage-cm1406.md  prompts d'exécution pour agents
-├── boot/
-│   ├── README.md
-│   └── architecture/
-│       ├── README.md          conception du payload
-│       └── stage0/            code du payload de mesure (DEVELOPMENT, non exécuté)
-├── kernel/
-│   ├── README.md
-│   └── research/              notes XNU / GICv3 / kext injection
-├── hardware/
-│   ├── compatibility.json     source de vérité des états
-│   ├── README.md
-│   ├── mediatek/ display/ storage/ usb/ wifi/ audio/   notes par bloc
-├── graphics/
-│   ├── README.md
-│   └── research/
-├── tools/
-│   ├── device-tree/           parseur FDT + scanneur de DT (testé)
-│   ├── hardware-info/         collecte lecture seule (ChromeOS)
-│   └── diagnostics/           ce qu'il faut mesurer, et comment
-├── tests/                     unittest stdlib + garde-fous
-└── scripts/
-    ├── check.sh               tout vérifier avant commit
-    └── gen_matrix.py          régénérer docs/HARDWARE.md
-```
+| Path | Contenu |
+|---|---|
+| `boot/stage0/` | payload depthcharge freestanding (ASM+C, UART, FDT, SHA-256) |
+| `boot/fit/` | `mkpayload.py` (bundle), `mk_fit.py` (FIT) |
+| `macos/cm1406/soc/` | pilotes SoC MT8189 (kext CM1406Soc) |
+| `macos/cm1406/xnu/` | patcher kernelcache + shim EL1 |
+| `macos/cm1406/user/` | démons (wifid, btfw, brightness) |
+| `macos/graphics/` | framebuffer linéaire (seul chemin d'image sans Metal) |
+| `macos/metal/` | plugin Metal : stub honnête BLOCKED |
+| `installer/` | stage1 hôte (GPT USB), stage2 sur l'appareil, stage3 (plists/firstboot) |
+| `tools/` | DTB/ADT, boot_args, Mach-O, inventaire |
+| `hardware/` | `compatibility.json` (source de la matrice) |
+| `firmware/` | MT7925 redistribuable épinglé SHA-256 ; externe documenté |
+| `patches/` | application des correctifs XNU |
+| `scripts/` | build, amont, vérification |
 
-### Pourquoi pas d'autres dossiers ?
+## 4. Ce que l'architecture NE prétend pas
 
-* Pas de `firmware/` : on ne modifie pas le firmware, et on n'en stocke pas.
-* Pas de `drivers/` à la racine : chaque pilote appartient à un bloc de `hardware/<bloc>/`, et
-  aucun pilote n'existe encore (`NOT STARTED`) — créer des fichiers vides serait mensonger.
-* Pas de `vendor/` : les arbres tiers (ChromeOS, Mesa, LLVM) sont **cités**, pas copiés.
-
-## 4. Interfaces entre modules
-
-| Producteur | Consommateur | Contrat |
-|---|---|---|
-| `boot/stage0` | humain / `tools/diagnostics` | journal structuré (clé=valeur), versionné `MMAC1` |
-| `boot/handoff` | XNU | `boot_args` de la version macOS visée + DT Apple |
-| `kernel/*` | XNU | symboles, patchs, kext injecté |
-| `hardware/*` | XNU | IOService / IOBlockStorageDevice / IOFramebuffer |
-| `tools/device-tree` | tous | arbre FDT normalisé (dict) + JSON |
-
-Format de journal proposé (stage0) :
-
-```
-MMAC1 build=<hash> at=<iso8601> board=google,tarkin
-current_el=2
-midr=0x410fd4xx
-id_aa64isar0=0x...
-...
-END
-```
-
-Le format est volontairement trivial à parser. Le parseur existe :
-`tools/diagnostics/journal.py` (statut `DEVELOPMENT`, couvert par
-`tests/test_journal.py`). Il accepte l'en-tête ci-dessus **et** `MMAC1 stage0`,
-celui que le payload émet réellement (`boot/architecture/stage0/main.c`), ainsi
-que le préfixe `MMAC1` seul des captures ramoops/pstore. Il n'a encore été
-validé sur aucune capture réelle, faute d'exécution du payload sur machine.
-Le décodage des verrous V1–V4 est décrit dans `tools/diagnostics/README.md`.
-
-## 5. Ce que l'architecture **n'inclut pas**
-
-* Un chargeur UEFI (la plateforme n'en a pas).
-* Un traducteur x86 (aucun besoin : userspace arm64 natif).
-* Un pilote GPU planifié (voir `docs/GRAPHICS.md`).
-* Toute forme d'écriture automatique sur un disque.
+- **Pas de bureau accéléré** : sans Metal Mali, WindowServer ARM64 n'a pas
+  de device graphique ; le framebuffer linéaire est le seul candidat, et
+  son comportement sur la build cible est `[INCONNU]` (verrou V4).
+- **Pas d'écriture eMMC/firmware** : l'installation cible la clé USB.
+- **Secure Enclave absent** : substituts logiciels uniquement.
