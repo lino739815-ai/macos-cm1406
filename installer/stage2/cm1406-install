@@ -5,7 +5,8 @@
 # Installe le payload CM1406 (FIT stage0 [+ bundle XNU]) sur une clé USB
 # externe, dans le format attendu par installer/tools/make_usb.py.
 # SÉCURITÉ :
-#   - cible = clé USB externe uniquement (jamais mmcblk0/eMMC interne) ;
+#   - cible = clé USB externe uniquement (classes internes refusées ;
+#     la lettre sda/sdb ne compte pas, seul le bus réel décide) ;
 #   - dry-run par défaut (--dry-run affiche le plan, ne touche à rien) ;
 #   - confirmation explicite "INSTALLER" requise pour écrire ;
 #   - vérifie la carte (google,tarkin) quand /sys est disponible.
@@ -37,15 +38,47 @@ done
 [ -n "$FIT" ] && [ -n "$TARGET" ] || { usage >&2; exit 2; }
 [ -f "$FIT" ] || { echo "$PROG: FIT introuvable: $FIT" >&2; exit 1; }
 
-# Garde-fous carte/cible
+# Garde-fous carte/cible — la lettre (sda/sdb) ne compte pas, seul le bus :
+# les classes internes (eMMC, NVMe, virtio) sont toujours refusées ; un sd*
+# n'est refusé que s'il est prouvé non-USB/non-amovible ou disque système.
 case "$TARGET" in
-  /dev/mmcblk*|/dev/nvme*|/dev/sda)
+  /dev/mmcblk*|/dev/nvme*|/dev/vd*|/dev/loop*)
     echo "$PROG: REFUS — cible interne/interdite: $TARGET" >&2; exit 1 ;;
   /dev/sd*)
     : ;;
   *)
     echo "$PROG: REFUS — cible non-USB: $TARGET" >&2; exit 1 ;;
 esac
+_TBASE=$(basename -- "$TARGET")
+case "$_TBASE" in
+  *p[0-9]*) _TDISK=$(printf '%s' "$_TBASE" | sed 's/p[0-9]*$//') ;;
+  *) _TDISK=$(printf '%s' "$_TBASE" | sed 's/[0-9][0-9]*$//') ;;
+esac
+_TREM=$(cat "/sys/block/$_TDISK/removable" 2>/dev/null || echo "")
+if [ "$_TREM" = "0" ]; then
+  _TTRAN=""
+  if command -v lsblk >/dev/null 2>&1; then
+    _TTRAN=$(lsblk -nr -o TRAN "/dev/$_TDISK" 2>/dev/null | head -n 1 | tr -d '[:space:]' || echo "")
+  fi
+  if [ "$_TTRAN" != "usb" ]; then
+    echo "$PROG: REFUS — cible ni USB ni amovible: $TARGET" >&2; exit 1
+  fi
+fi
+_SYSDISK=${CM1406_SYSTEM_DISK:-}
+if [ -z "$_SYSDISK" ] && command -v findmnt >/dev/null 2>&1; then
+  _SRC=$(findmnt -n -o SOURCE / 2>/dev/null || true)
+  case "$_SRC" in
+    /dev/*)
+      _SB=$(basename -- "$_SRC")
+      case "$_SB" in
+        *p[0-9]*) _SYSDISK=$(printf '%s' "$_SB" | sed 's/p[0-9]*$//') ;;
+        *) _SYSDISK=$(printf '%s' "$_SB" | sed 's/[0-9][0-9]*$//') ;;
+      esac ;;
+  esac
+fi
+if [ -n "$_SYSDISK" ] && [ "$_SYSDISK" = "$_TDISK" ]; then
+  echo "$PROG: REFUS — cible = disque système monté: $TARGET" >&2; exit 1
+fi
 
 if [ -r /sys/firmware/devicetree/base/compatible ]; then
   COMPAT=$(tr -d '\0' < /sys/firmware/devicetree/base/compatible || true)

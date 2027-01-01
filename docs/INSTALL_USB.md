@@ -53,8 +53,12 @@ sh installer/stage2/cm1406-install --fit build/payload.fit --target /dev/sdX    
 sh installer/stage2/cm1406-install --fit build/payload.fit --target /dev/sdX --execute  # confirmation INSTALLER
 ```
 
-Refus explicite de `/dev/mmcblk*`, `/dev/nvme*`, `/dev/sda` : jamais d'écriture
-sur le disque interne.
+Refus explicite des classes internes (`/dev/mmcblk*`, `/dev/nvme*`,
+`/dev/vd*`, boucles…) et de tout disque ni USB ni amovible ou contenant le
+système monté : jamais d'écriture sur le disque interne. La lettre
+d'énumération ne compte pas — une clé USB en `/dev/sda` (premier disque sd)
+est acceptée si `lsblk` la déclare USB, un SATA interne en `/dev/sda` ne
+l'est pas (`installer/tools/validate_usb.sh`).
 
 ## Installateur sur l'appareil (VT2 — opt-in, destructif gardé)
 
