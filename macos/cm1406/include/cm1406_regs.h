@@ -41,6 +41,16 @@ inline constexpr uint64_t kInfraAoBase   = 0x10001000ull;  /* mediatek,mt8189-in
 inline constexpr uint64_t kApmixedBase   = 0x1000c000ull;  /* mediatek,mt8189-apmixedsys */
 inline constexpr uint64_t kPinctrlBase   = 0x10005000ull;  /* mediatek,mt8189-pinctrl (+ banques) */
 inline constexpr uint64_t kScpsysBase    = 0x1c001000ull;  /* mediatek,mt8189-scpsys */
+
+/* --- Infrastructure SoC [DÉMONTRÉ mt8189.dtsi / skywalker.dtsi] --- */
+inline constexpr uint32_t kPinctrlSize    = 0x1000;  /* fenêtre principale pio@10005000 (+9 fenêtres de banques) */
+inline constexpr uint64_t kGceBase        = 0x1e980000ull; inline constexpr uint32_t kGceSize = 0x4000; inline constexpr uint32_t kGceSpi = 290; /* mediatek,mt8189-gce (CMDQ) */
+inline constexpr uint64_t kLvtsBase       = 0x10315000ull; inline constexpr uint32_t kLvtsSize = 0x1000; inline constexpr uint32_t kLvtsSpi = 218;
+inline constexpr uint64_t kLvts1Base      = 0x10316000ull; inline constexpr uint32_t kLvts1Spi = 219; /* 2e banque LVTS */
+inline constexpr uint64_t kMmIommuBase    = 0x1e802000ull; inline constexpr uint32_t kMmIommuSize = 0x5000; inline constexpr uint32_t kMmIommuSpi0 = 278; /* SPI 278..282, mediatek,mt8189-iommu-mm */
+inline constexpr uint64_t kSmiCommon0Base = 0x1e801000ull; inline constexpr uint64_t kSmiCommon1Base = 0x1e807000ull; inline constexpr uint32_t kSmiCommonSize = 0x1000; /* common-id 0/1 */
+inline constexpr uint32_t kSdSize         = 0x1000;  /* mmc1@11240000 (kSdBase) — status=disabled dans mt8189.dtsi */
+inline constexpr uint32_t kUfsSize        = 0x2300;  /* ufshci@112b0000 (kUfsBase) — status=disabled dans mt8189.dtsi */
 inline constexpr uint64_t kWdtBase       = 0x1c00a000ull;  /* mediatek,mt8189-wdt */
 inline constexpr uint64_t kIommuInfra0   = 0x10330000ull;  /* SPI 553 */
 inline constexpr uint64_t kIommuInfra1   = 0x1033a000ull;  /* SPI 543 */
