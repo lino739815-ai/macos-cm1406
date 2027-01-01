@@ -34,11 +34,29 @@ OR MIT) : registres, IRQ, variantes de SKU — rien n'est inventé.
 
 ## Démarrage rapide (phase sonde)
 
+**Toutes distributions Linux, en 1 commande** (détection de distro,
+dépendances, bootstrap ziglang en venv local, tests, build, audit
+graphiques) :
+
+```sh
+./install.sh                        # résumé + image USB dans build/
+./install.sh --flash /dev/sdX       # idem + écriture sur TA clé USB externe
+./install.sh --check-only           # dépendances + tests seulement
+```
+
+Équivalent manuel :
+
 ```sh
 pip install ziglang
 scripts/build_all.sh        # stage0 + FIT + image USB dans build/
 scripts/check.sh            # tests, matrice, sécurité, build stage0
+scripts/check_graphics.sh   # inventaire des pilotes graphiques
 ```
+
+Dual-boot et priorité de boot sur Chromebook — fonctionnement réel
+(Ctrl+U/Ctrl+D, pas de priorité persistante) et pourquoi ChromeOS n'est
+jamais supprimé automatiquement : [`docs/DUAL_BOOT.md`](docs/DUAL_BOOT.md).
+Inventaire graphiques vérifié : [`docs/GRAPHICS_DRIVERS.md`](docs/GRAPHICS_DRIVERS.md).
 
 Écrivez `build/cm1406-usb.img` sur une clé USB externe (≥ 1 Go, effacée),
 activez le mode développeur sur le CM1406, posez les flags à la main :
