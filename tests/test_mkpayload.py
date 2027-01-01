@@ -38,6 +38,16 @@ class TestMkpayload(unittest.TestCase):
         flags = struct.unpack_from("<I", b, 104)[0]
         self.assertEqual(flags & 1, 0)
 
+    def test_assemble_patches_image_size(self):
+        # depthcharge copie image_size octets du nœud kernel du FIT :
+        # l'en-tête arm64 doit couvrir stage0 + bundle.
+        hdr = bytearray(64)
+        hdr[56:60] = b"\x41\x52\x4d\x64"
+        stage0 = bytes(hdr) + b"S" * 100
+        out = assemble(stage0, self.bundle)
+        image_size, = struct.unpack_from("<Q", out, 16)
+        self.assertEqual(image_size, len(out))
+
     def test_assemble_alignment(self):
         out = assemble(b"S" * 100, self.bundle)
         # bundle commence à l'offset aligné 8 après stage0

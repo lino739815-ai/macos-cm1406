@@ -29,6 +29,8 @@ else
   BUNDLE_PRESENT=0
 fi
 python3 boot/fit/mk_fit.py --kernel build/payload.bin --out build/payload.fit
+# depthcharge exige un vblock (keyblock+préambule) autour du FIT, pas un FIT nu.
+python3 boot/fit/mk_vblock.py --fit build/payload.fit --out build/payload.vb --key-file build/devkey.json
 
 echo "== installateur appareil (archive pour CM1406DATA)"
 BUNDLE_PRESENT=$BUNDLE_PRESENT python3 - <<'PYEOF2'
@@ -43,6 +45,7 @@ for _src, _dst in [("macos/cm1406/xnu/patch_xnu_cm1406.py", "patch_xnu_cm1406.py
                    ("tools/handoff/macho.py", "macho.py"),
                    ("boot/fit/mkpayload.py", "mkpayload.py"),
                    ("boot/fit/mk_fit.py", "mk_fit.py"),
+                   ("boot/fit/mk_vblock.py", "mk_vblock.py"),
                    ("tools/device-tree/fdt.py", "fdt.py"),
                    ("build/stage0.bin", "stage0.bin")]:
     (stage / _dst).write_bytes(pathlib.Path(_src).read_bytes())
@@ -50,7 +53,11 @@ if os.environ.get("CM1406_IPSW_URL"):
     (stage / "ipsw-url.txt").write_text(os.environ["CM1406_IPSW_URL"].strip() + "\n")
 fit = pathlib.Path("build/payload.fit").read_bytes()
 (stage / "payload.fit").write_bytes(fit)
-(stage / "SHA256SUMS").write_text(f"{hashlib.sha256(fit).hexdigest()}  payload.fit\n")
+vb = pathlib.Path("build/payload.vb").read_bytes()
+(stage / "payload.vb").write_bytes(vb)
+(stage / "SHA256SUMS").write_text(
+    f"{hashlib.sha256(fit).hexdigest()}  payload.fit\n"
+    f"{hashlib.sha256(vb).hexdigest()}  payload.vb\n")
 if bundle:
     (stage / "MACOS_BUNDLE_PRESENT").write_text(
         "Bundle macOS présent : le stage0 sautera en EL1 vers XNU (flags bit0 + SHA-256 vérifiés).\n")
@@ -67,7 +74,7 @@ print(f"installateur appareil ({'bundle macOS' if bundle else 'sonde'}) -> build
 PYEOF2
 
 echo "== image USB"
-python3 installer/tools/make_usb.py --fit build/payload.fit --data build/system.tar.gz --out build/cm1406-usb.img --size-mib 512
+python3 installer/tools/make_usb.py --fit build/payload.vb --data build/system.tar.gz --out build/cm1406-usb.img --size-mib 512
 
 echo "== syntaxe pilotes (optionnel)"
 if python3 -c "import ziglang" >/dev/null 2>&1; then

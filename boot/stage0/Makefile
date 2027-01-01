@@ -1,7 +1,7 @@
 # Build du payload stage0 CM1406 (freestanding aarch64).
 # Chaînes supportées : zig cc (python3 -m ziglang cc), aarch64-linux-gnu-gcc.
 CC = python3 -m ziglang cc
-TARGET ?= -target aarch64-linux-gnu -mcpu=neoverse_n1 -mno-outline-atomics -ffreestanding -fno-builtin -nostdlib -g -O2 -Wall -Wextra -Werror
+TARGET ?= -target aarch64-linux-gnu -mcpu=neoverse_n1 -mno-outline-atomics -ffreestanding -fno-builtin -nostdlib -g -O2 -Wall -Wextra -Werror -fpic -fno-asynchronous-unwind-tables -fno-unwind-tables
 # Si CC est un vrai gcc croisé, TARGET doit être vide sauf -mcpu :
 #   make CC=aarch64-linux-gnu-gcc TARGET="-mcpu=neoverse_n1 ..."
 CFLAGS = -Is. -std=c11 $(TARGET)

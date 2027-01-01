@@ -28,11 +28,20 @@ class TestFIT(unittest.TestCase):
         self.assertEqual(h.props["value"], hashlib.sha256(kernel).digest())
         conf = root.find_path("/configurations/conf@1")
         self.assertEqual(conf.prop_str("kernel"), "kernel@1")
+        self.assertEqual(conf.prop_str("fdt"), "fdt@1")
 
     def test_fit_without_dtb(self):
+        # depthcharge fit_load() exige une image fdt + un choix de config :
+        # sans DTB réel, un squelette google,tarkin est embarqué.
         root = parse_dtb(make_fit(b"K" * 64))
         self.assertIsNotNone(root.find_path("/images/kernel@1"))
-        self.assertIsNone(root.find_path("/images/fdt@1"))
+        fdt_node = root.find_path("/images/fdt@1")
+        self.assertIsNotNone(fdt_node)
+        dtb_root = parse_dtb(fdt_node.props["data"])
+        self.assertIn("google,tarkin", dtb_root.props["compatible"].decode())
+        conf = root.find_path("/configurations/conf@1")
+        self.assertEqual(conf.prop_str("fdt"), "fdt@1")
+        self.assertIn("google,tarkin", conf.props["compatible"].decode())
 
 
 class TestGPT(unittest.TestCase):

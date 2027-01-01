@@ -101,9 +101,15 @@ printf "%s" "Taper INSTALLER pour écrire sur $TARGET : "
 read -r ANS
 [ "$ANS" = "INSTALLER" ] || { echo "$PROG: annulé."; exit 1; }
 
+# depthcharge exige un vblock autour du FIT (un FIT nu est rejeté au boot).
+[ -f boot/fit/mk_vblock.py ] || { echo "$PROG: REFUS — boot/fit/mk_vblock.py introuvable (lance depuis la racine du dépôt)." >&2; exit 1; }
+VB=$(mktemp /tmp/cm1406-payload.XXXXXX.vb)
+python3 boot/fit/mk_vblock.py --fit "$FIT" --out "$VB" --key-file /tmp/cm1406-devkey.json || { echo "$PROG: mk_vblock échoué" >&2; exit 1; }
+FIT=$VB
+
 # Construction de l'image dans un fichier temporaire puis copie vérifiée.
 TMPIMG=$(mktemp /tmp/cm1406-usb.XXXXXX.img)
-trap 'rm -f "$TMPIMG"' EXIT INT TERM
+trap 'rm -f "$TMPIMG" "$VB"' EXIT INT TERM
 python3 - "$FIT" "$DATA_TAR" "$TMPIMG" <<'PYEOF'
 import sys
 sys.path.insert(0, "/usr/local/cm1406/installer/tools")

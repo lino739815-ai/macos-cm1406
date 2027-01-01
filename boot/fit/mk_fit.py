@@ -3,7 +3,8 @@
 Structure : images/kernel@1 (payload stage0+bundle, load/entry 0x40080000),
 images/fdt@1 (DTB ChromeOS Tarkin, conservé pour la sonde), configurations.
 Chaque image porte un hash sha256 vérifiable par le constructeur et les tests.
-La signature vboot (futility) est une étape séparée : tools/installer/sign_payload.py.
+Le FIT est ensuite encapsulé en vblock dev par boot/fit/mk_vblock.py
+(depthcharge refuse un FIT nu).
 """
 from __future__ import annotations
 
@@ -35,7 +36,33 @@ def _image_node(b: Builder, name: str, data: bytes, type_: str, arch: str = "arm
     b.end_node()
 
 
+def minimal_dtb() -> bytes:
+    """DTB minimal pour depthcharge (sonde).
+
+    fit_load() exige une image fdt dans la config et choisit la config par
+    le `compatible` (propriété de la config ou du FDT). Sans --dtb réel,
+    on embarque ce squelette `google,tarkin` : suffisant pour la sonde
+    stage0 (x0 = ce FDT). Le boot XNU utilise l'ADT du bundle, pas ce DTB.
+    """
+    b = Builder()
+    b.begin("")
+    b.prop_str("model", "ASUS Chromebook CM14 CM1406 (squelette sonde)")
+    b.prop("compatible", b"google,tarkin\x00")
+    b.prop_u32("#address-cells", 1)
+    b.prop_u32("#size-cells", 1)
+    b.begin("memory@40000000")
+    b.prop_str("device_type", "memory")
+    b.prop("reg", struct.pack(">II", 0x40000000, 0x80000000))
+    b.end_node()
+    b.begin("chosen")
+    b.end_node()
+    b.finish()
+    return b.build()
+
+
 def make_fit(kernel_data: bytes, dtb_data: bytes | None = None, description: str = "CM1406 stage0 payload") -> bytes:
+    if dtb_data is None:
+        dtb_data = minimal_dtb()
     b = Builder()
     b.begin("")
     b.prop_str("description", description)
@@ -43,16 +70,15 @@ def make_fit(kernel_data: bytes, dtb_data: bytes | None = None, description: str
     b.prop_u32("#size-cells", 1)
     b.begin("images")
     _image_node(b, "kernel@1", kernel_data, "kernel", load=LOAD_ADDR, entry=LOAD_ADDR)
-    if dtb_data is not None:
-        _image_node(b, "fdt@1", dtb_data, "flat_dt")
+    _image_node(b, "fdt@1", dtb_data, "flat_dt")
     b.end_node()  # images
     b.begin("configurations")
     b.prop_str("default", "conf@1")
     b.begin("conf@1")
     b.prop_str("description", "CM1406")
+    b.prop("compatible", b"google,tarkin\x00")
     b.prop_str("kernel", "kernel@1")
-    if dtb_data is not None:
-        b.prop_str("fdt", "fdt@1")
+    b.prop_str("fdt", "fdt@1")
     b.end_node()
     b.end_node()  # configurations
     b.finish()

@@ -29,15 +29,22 @@ def elf_to_binary(elf: str, out: str) -> None:
         raise SystemExit("aucun objcopy trouvé (ziglang / llvm-objcopy / aarch64-linux-gnu-objcopy requis)")
     raw = Path(out + ".raw").read_bytes()
     Path(out + ".raw").unlink(missing_ok=True)
+    Path(out).write_bytes(make_header(len(raw)) + raw)
+
+
+def make_header(raw_len: int) -> bytes:
+    """En-tête Image arm64 (64 o). depthcharge saute à l'offset 0 de l'image
+    (boot_arm64_linux_jump) : code0 doit donc BRANCHER vers _start à +64
+    (0x14000010 = b +64), code1 = nop. x0 (FDT) est préservé par le saut."""
     header = bytearray(64)
-    # code0..2 : branche inconditionnelle vers _start (b . ) remplissage sûr
-    struct.pack_into("<I", header, 0, 0x14000000)  # b 0 (boucle) — remplacé par le vrai code dès +64
+    struct.pack_into("<I", header, 0, 0x14000010)  # code0: b +64 (_start)
+    struct.pack_into("<I", header, 4, 0xD503201F)  # code1: nop
     struct.pack_into("<Q", header, 8, TEXT_OFFSET)
-    struct.pack_into("<Q", header, 16, 64 + len(raw))
+    struct.pack_into("<Q", header, 16, 64 + raw_len)
     struct.pack_into("<Q", header, 24, 0)  # flags
     header[56:60] = b"\x41\x52\x4d\x64"     # 'ARM\x64'
     struct.pack_into("<I", header, 60, 0)   # pe_header_offset
-    Path(out).write_bytes(bytes(header) + raw)
+    return bytes(header)
 
 
 if __name__ == "__main__":

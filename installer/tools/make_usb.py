@@ -1,4 +1,4 @@
-"""Construit l'image USB CM1406 (GPT ChromeOS) : KERN-A = FIT stage0, CM1406DATA = tar.gz système.
+"""Construit l'image USB CM1406 (GPT ChromeOS) : KERN-A = vblock stage0 (FIT encapsulé, format exigé par depthcharge), CM1406DATA = tar.gz système.
 
 Usage (hôte Linux/macOS/Windows, Python 3 stdlib) :
   python3 installer/tools/make_usb.py --fit payload.fit --out cm1406-usb.img --data installer/stage2/system.tar.gz
