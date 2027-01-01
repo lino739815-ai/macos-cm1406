@@ -48,7 +48,9 @@ Le stage0 rejoue l'inverse avant chaque boucle WFI de fin de sonde
 (et avant le saut XNU) : `boot/stage0/display.c` relit l'adresse du
 framebuffer coreboot dans `OVL_L0_ADDR` (0x14002000+0xF40, non
 effacé par depthcharge), rallume le rail pp3300_edp (GPIO25),
-réinitialise le TX eDP et ré-entraîne le lien (capacités DPCD,
+réinitialise le TX eDP et ré-entraîne le lien — swing/pre-emphasis
+issus du training DPCD, jamais forcés (le DTS Permux supprime
+même la propriété `swing-level` forcée sur Tarkin) — (capacités DPCD,
 EDID via AUX, motifs TPS + clock recovery/channel EQ, MSA/MISC/TU —
 `boot/stage0/edp.c`, séquence firmware coreboot MT8189) puis dé-mute
 la vidéo, écrit un motif de bandes de couleur
