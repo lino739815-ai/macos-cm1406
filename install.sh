@@ -75,26 +75,9 @@ done
 # Garde USB : jamais de disque interne (validée tôt ET avant l'écriture)
 # ---------------------------------------------------------------------------
 validate_usb_dev() {
-    case "$1" in
-        /dev/nvme*|/dev/mmcblk*|/dev/sda|/dev/vda*|/dev/loop*|/dev/md*|/dev/dm-*)
-            echo "REFUS: '$1' ressemble à un disque interne ou système." >&2
-            echo "       Règle du projet: clé USB externe uniquement, jamais l'interne." >&2
-            return 1 ;;
-    esac
-    if [ "${CM1406_ALLOW_FILE_TARGET:-0}" = "1" ] && [ -f "$1" ]; then
-        return 0  # cible-fichier de test uniquement (jamais en usage réel)
-    fi
-    if [ ! -b "$1" ]; then
-        echo "REFUS: '$1' n'existe pas ou n'est pas un périphérique bloc." >&2
-        return 1
-    fi
-    _base=$(basename "$1")
-    _rem=$(cat "/sys/block/$_base/removable" 2>/dev/null || echo "")
-    if [ "$_rem" = "0" ]; then
-        echo "REFUS: '$1' est marqué non amovible (disque fixe)." >&2
-        return 1
-    fi
-    return 0
+    # La lettre (sda/sdb) ne compte pas : seul le bus réel (USB/amovible,
+    # jamais le disque système) décide — voir installer/tools/validate_usb.sh.
+    sh installer/tools/validate_usb.sh "$1"
 }
 
 if [ -n "$FLASH_DEV" ]; then

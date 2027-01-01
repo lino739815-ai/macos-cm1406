@@ -1,4 +1,6 @@
+import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -16,6 +18,33 @@ class TestScriptsSafety(unittest.TestCase):
             # FIT absent -> l'installeur doit échouer avant toute écriture.
             self.assertNotEqual(r.returncode, 0, target)
             self.assertIn("introuvable", r.stderr + r.stdout)
+
+    def test_stage2_accepts_sda_usb_letter(self):
+        # Régression : /dev/sda n'est plus refusé par son nom — si le bus est
+        # USB (ou inconnu en bac à sable), le dry-run affiche le plan.
+        script = ROOT / "installer" / "stage2" / "cm1406-install"
+        with tempfile.TemporaryDirectory() as td:
+            fit = Path(td) / "fake.fit"
+            fit.write_bytes(b"FAKEFIT")
+            env = dict(os.environ, CM1406_SYSTEM_DISK="mmcblk0")
+            r = subprocess.run(
+                ["sh", str(script), "--fit", str(fit), "--target", "/dev/sda"],
+                capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("plan", r.stdout)
+            self.assertNotIn("REFUS", r.stderr + r.stdout)
+
+    def test_stage2_refuses_internal_classes_with_fit(self):
+        script = ROOT / "installer" / "stage2" / "cm1406-install"
+        with tempfile.TemporaryDirectory() as td:
+            fit = Path(td) / "fake.fit"
+            fit.write_bytes(b"FAKEFIT")
+            for target in ("/dev/mmcblk0", "/dev/nvme0n1"):
+                r = subprocess.run(
+                    ["sh", str(script), "--fit", str(fit), "--target", target],
+                    capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(r.returncode, 0, target)
+                self.assertIn("REFUS", r.stderr + r.stdout)
 
     def test_stage2_dry_run_by_default(self):
         text = (ROOT / "installer" / "stage2" / "cm1406-install").read_text()
