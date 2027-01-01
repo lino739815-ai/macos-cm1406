@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # install.sh — installation en 1 commande, toutes distributions Linux.
 #
-#   ./install.sh                    dépendances + tests + build + image USB
+#   ./install.sh                    tout : dépendances + tests + build + flash auto de la clé USB détectée
 #   ./install.sh --check-only       dépendances + tests seulement (CI)
 #   ./install.sh --flash /dev/sdX   idem + écrit l'image sur UNE clé USB
 #                                   externe (confirmation FLASHER exigée)
@@ -24,7 +24,8 @@ usage() {
     cat <<'EOF'
 Usage: ./install.sh [--check-only] [--skip-deps] [--flash /dev/sdX] [--help]
 
-  (sans option)   installe les dépendances, lance les tests, construit
+  (sans option)   TOUT : dépendances, tests, build, détection de la clé USB
+                  et flash automatique (confirmation du nom de la clé)
                   build/cm1406-usb.img et affiche la procédure CM1406
   --check-only    dépendances + tests uniquement (aucun build)
   --skip-deps     saute l'installation des paquets et le bootstrap ziglang
@@ -80,6 +81,9 @@ validate_usb_dev() {
             echo "       Règle du projet: clé USB externe uniquement, jamais l'interne." >&2
             return 1 ;;
     esac
+    if [ "${CM1406_ALLOW_FILE_TARGET:-0}" = "1" ] && [ -f "$1" ]; then
+        return 0  # cible-fichier de test uniquement (jamais en usage réel)
+    fi
     if [ ! -b "$1" ]; then
         echo "REFUS: '$1' n'existe pas ou n'est pas un périphérique bloc." >&2
         return 1
@@ -228,15 +232,55 @@ flash_usb() {
     [ -f build/cm1406-usb.img ] || die "build/cm1406-usb.img absent (build échoué ?)"
     echo "== écriture de l'image sur $FLASH_DEV (clé externe, sera effacée)"
     lsblk "$FLASH_DEV" 2>/dev/null || true
-    printf "Tape exactement FLASHER pour confirmer : "
-    read -r _ans || _ans=""
-    if [ "$_ans" != "FLASHER" ]; then
-        echo "Annulé: confirmation FLASHER non reçue, rien n'a été écrit."
-        return 0
+    if [ "${CM1406_FLASH_PRECONFIRMED:-0}" != "1" ]; then
+        printf "Tape exactement FLASHER pour confirmer : "
+        read -r _ans || _ans=""
+        if [ "$_ans" != "FLASHER" ]; then
+            echo "Annulé: confirmation FLASHER non reçue, rien n'a été écrit."
+            return 0
+        fi
     fi
     dd if=build/cm1406-usb.img of="$FLASH_DEV" bs=4M conv=fsync status=progress 2>/dev/null \
         || dd if=build/cm1406-usb.img of="$FLASH_DEV" bs=4M conv=fsync
     echo "== écriture terminée: $FLASH_DEV"
+}
+
+auto_flash() {
+    echo "== détection automatique de la clé USB"
+    CANDIDATES=$(sh installer/tools/detect_usb.sh 2>/dev/null || true)
+    if [ -z "$CANDIDATES" ]; then
+        echo "   aucune clé USB amovible détectée — branche-la puis relance, ou : ./install.sh --flash /dev/sdX"
+        list_removable
+        return 0
+    fi
+    if [ ! -t 0 ]; then
+        echo "   stdin non interactif : flash sauté. Candidat(s) :"
+        printf '%s\n' "$CANDIDATES"
+        echo "   Relance en interactif, ou : ./install.sh --flash /dev/sdX"
+        return 0
+    fi
+    COUNT=$(printf '%s\n' "$CANDIDATES" | grep -c '')
+    if [ "$COUNT" -eq 1 ]; then
+        FLASH_DEV=$(printf '%s\n' "$CANDIDATES" | awk '{print $1}')
+        echo "   clé détectée : $CANDIDATES (elle sera EFFACÉE)"
+        printf "Tape le nom exact (%s) pour flasher, Entrée pour annuler : " "$(basename -- "$FLASH_DEV")"
+        read -r _a || _a=""
+        if [ "$_a" != "$(basename -- "$FLASH_DEV")" ]; then
+            echo "auto-flash annulé — rien n'a été écrit."
+            return 0
+        fi
+    else
+        echo "   plusieurs clés USB :"
+        printf '%s\n' "$CANDIDATES"
+        printf "Tape le chemin exact (/dev/sdX) ou Entrée pour annuler : "
+        read -r _a || _a=""
+        [ -n "$_a" ] || { echo "auto-flash annulé — rien n'a été écrit."; return 0; }
+        FLASH_DEV=$_a
+        validate_usb_dev "$FLASH_DEV" || return 0
+    fi
+    CM1406_FLASH_PRECONFIRMED=1
+    export CM1406_FLASH_PRECONFIRMED
+    flash_usb
 }
 
 list_removable() {
@@ -307,8 +351,7 @@ sh scripts/check_graphics.sh || true
 if [ -n "$FLASH_DEV" ]; then
     flash_usb
 else
-    list_removable
-    echo "Pour écrire la clé: ./install.sh --flash /dev/sdX  (ton périphérique exact)"
+    auto_flash
 fi
 
 print_instructions

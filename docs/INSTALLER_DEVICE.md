@@ -9,6 +9,25 @@
 > Réimplémentation originale pour macOS : aucun code de ces projets n'est
 > repris ici (licences distinctes), seuls les patrons d'usage le sont.
 
+## Mode tout-automatique (`sudo bash install.sh`)
+
+Sur un hôte Linux — ou VT2 si `python3`+`pip`+réseau y sont disponibles —
+**une seule commande fait tout** :
+
+```sh
+sudo bash install.sh
+# avec le bundle macOS téléchargé ensuite sur l'appareil :
+sudo bash install.sh --with-mac-bundle <kernelcache> <adt> <boot_args>
+```
+
+Dépendances (selon la distro) → tests → build → **détection automatique de
+la clé USB** (`installer/tools/detect_usb.sh` : seuls les disques USB
+amovibles sont candidats, les internes sont exclus par construction) →
+flash après confirmation du **nom** de la clé (une seule détectée) ou saisie
+du **chemin exact** (plusieurs). Aucune clé : message + liste. Entrée non
+interactive (CI) : flash sauté proprement, build conservé. L'option manuelle
+`--flash /dev/sdX` (confirmation `FLASHER`) reste disponible.
+
 ## Vue d'ensemble — trois moments
 
 | Moment | Où | Quoi |
@@ -99,7 +118,44 @@ Le firmware (coreboot/TF-A/depthcharge) n'est **jamais** touché ; la NOR SPI
 du BIOS est hors de portée de l'installateur. Au premier boot réussi, les
 services stage3 (`installer/stage3/`) prennent le relais côté macOS.
 
-## 4. Limites honnêtes de l'installateur v1
+## 4. Télécharger macOS sur l'appareil (`--download-macos`, Wi-Fi)
+
+Pour que tout se fasse **sur la machine** (clé ou VT2), l'installateur peut
+télécharger l'IPSW macOS, en extraire le kernelcache, appliquer les
+correctifs et reconstruire le bundle :
+
+```sh
+sudo sh cm1406-device-install.sh --download-macos --ipsw-url <URL-IPSW> [--execute]
+```
+
+1. **Réseau/Wi-Fi** : si l'URL n'est pas joignable, l'installateur propose les
+   réseaux visibles (via `nmcli` quand il existe, mot de passe masqué) ;
+   sous ChromeOS, connecte le Wi-Fi par l'icône réseau (bas-droite) **avant**
+   VT2 — VT2 n'a pas de GUI Wi-Fi propre — puis relance. Les URL `file://`
+   (IPSW déjà local) sautent le contrôle réseau.
+2. **URL de l'IPSW** (trois voies) : `--ipsw-url`, variable
+   `CM1406_IPSW_URL`, ou fichier `ipsw-url.txt` à côté de l'installateur
+   (l'hôte peut l'y écrire via l'environnement de build). Récupère l'URL
+   `UniversalMac_*_Restore.ipsw` sur <https://ipsw.me> ou mesu.apple.com.
+   Vérification optionnelle : `CM1406_IPSW_SHA256=<sha>` compare l'IPSW
+   téléchargé avant extraction. Téléchargement resumable (`curl -C -`).
+3. **Extraction** : le kernelcache est cherché au niveau ZIP de l'IPSW
+   (`extract_ipsw.py`). Limite v1 : les IPSW où le kernelcache n'existe
+   qu'à l'intérieur des images `.dmg` scellées chiffrées sont refusés avec
+   un message explicite — dans ce cas, extraction sur l'hôte et
+   `--with-mac-bundle` classique.
+4. **Correctifs sur l'appareil** : `patch_xnu_cm1406.py` (inclus dans
+   l'archive) patche le kernelcache extrait (HVC→SMC, vmaddr→phys_base) —
+   même code que sur l'hôte, rapport JSON à l'appui.
+5. **Reconstruction** : si `adt.bin` + `boot_args.bin` sont présents dans le
+   dossier de l'installateur (générés sur l'hôte avec les outils du dépôt,
+   à copier sur la clé), l'appareil reconstruit lui-même `payload.fit`
+   (stage0 embarqué + bundle, saut EL1), met à jour `SHA256SUMS` et pose le
+   marqueur `MACOS_BUNDLE_PRESENT` — l'écriture eMMC (§2) devient alors
+   autorisée dans la même session. Sinon, le payload de l'hôte est inchangé
+   et l'installateur le dit clairement.
+
+## 5. Limites honnêtes de l'installateur v1
 
 - **Le boot XNU sur MT8189 n'est pas encore démontré sur matériel réel**
   (verrous V1–V4, `docs/FEASIBILITY.md`). L'installateur écrit le payload
@@ -117,7 +173,7 @@ services stage3 (`installer/stage3/`) prennent le relais côté macOS.
 - GPU/Metal restent `BLOCKED` : l'écran macOS installé sera le framebuffer
   linéaire de `macos/graphics/`, sans accélération.
 
-## 5. Sécurité — résumé des gardes
+## 6. Sécurité — résumé des gardes
 
 Dry-run par défaut · refus si modèle ≠ Tarkin · refus si source corrompue
 (SHA-256) · refus sans bundle · refus cible = source · retype du nom de
