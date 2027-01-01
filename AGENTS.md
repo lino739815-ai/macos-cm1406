@@ -12,6 +12,11 @@ modèle du projet `macos_n1x` (UEFI `n1xboot.efi` + shim EL2→EL1 + AuxKC SoC +
    pas d'écriture sur `/dev/mmcblk0` (eMMC interne) ni sur une partition interne.
    Les seuls médias écrits sont des supports externes (clé USB), et uniquement via
    une commande explicite nommant la cible.
+   **Exception unique et gardée** : `installer/device/cm1406-device-install.sh`
+   (lancé sur l'appareil depuis VT2) peut écrire l'eMMC interne, uniquement avec
+   `--execute`, un bundle macOS présent dans la source, et deux confirmations
+   tapées (nom exact du périphérique cible + phrase complète) ; dry-run par
+   défaut. La NOR SPI du BIOS reste intouchable dans tous les cas.
 2. **Aucun résultat inventé.** Une compilation non exécutée n'est pas « réussie ».
    Un boot non observé n'est pas « fonctionnel ». `WORKING` exige un journal reproductible.
 3. **Aucun fichier Apple** (kernelcache, dyld cache, IPSW, IM4P, trustcache signé)
@@ -44,4 +49,5 @@ modèle du projet `macos_n1x` (UEFI `n1xboot.efi` + shim EL2→EL1 + AuxKC SoC +
 * Prétendre que macOS démarre sur le CM1406 sans journal reproductible.
 * Présenter un pilote Linux comme un pilote macOS.
 * Promettre du Metal sur Mali-G57 : aucun backend n'existe (voir `macos/metal/`).
-* Écrire sur le firmware ou l'eMMC interne.
+* Écrire sur le firmware/SPI (interdiction absolue), ou sur l'eMMC interne
+  hors l'installateur guardé `installer/device/` décrit en §1.

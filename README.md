@@ -44,6 +44,17 @@ graphiques) :
 ./install.sh --check-only           # dépendances + tests seulement
 ```
 
+**Installation sur l'eMMC interne** (efface ChromeOS — gardes + confirmations,
+depuis VT2 sous ChromeOS) : build avec bundle puis installeur sur l'appareil :
+
+```sh
+./install.sh --with-mac-bundle <kernelcache patche> <adt> <boot_args> --flash /dev/sdX
+# sur le CM1406, VT2 (chronos) :
+#   tar -xzf cm1406-device-installer.tar.gz && sudo sh cm1406-device-installer/cm1406-device-install.sh
+```
+
+Procédure complète : [`docs/INSTALLER_DEVICE.md`](docs/INSTALLER_DEVICE.md).
+
 Équivalent manuel :
 
 ```sh
