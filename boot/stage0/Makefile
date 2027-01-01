@@ -7,7 +7,7 @@ TARGET ?= -target aarch64-linux-gnu -mcpu=neoverse_n1 -mno-outline-atomics -ffre
 CFLAGS = -Is. -std=c11 $(TARGET)
 LDFLAGS = -nostdlib -Wl,-T,$(CURDIR)/linker.ld -Wl,--build-id=none
 
-SRCS = start.S main.c uart.c fdt_min.c sha256.c display.c
+SRCS = start.S main.c uart.c fdt_min.c sha256.c display.c edp.c
 OBJS = $(SRCS:.c=.o)
 OBJS := $(patsubst start.S,start.o,$(OBJS))
 

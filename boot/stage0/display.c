@@ -14,7 +14,8 @@
  * Résultat observé sur matériel : écran noir au démarrage du payload.
  *
  * Cette restauration rejoue l'inverse, dans l'ordre sûr :
- * rail 3.3V panneau -> dé-mute eDP TX -> motif dans le FB -> OVL armé ->
+ * rail 3.3V panneau -> réinit TX + link training eDP (edp.c) ->
+ * motif dans le FB -> OVL armé -> dé-mute vidéo ->
  * backlight. L'adresse du FB est relue dans OVL_L0_ADDR : depthcharge
  * n'efface pas ce registre à l'arrêt, il contient toujours l'adresse
  * physique du framebuffer coreboot.
@@ -42,6 +43,7 @@
  */
 #include "display.h"
 #include "uart.h"
+#include "edp.h"
 
 #define OVL0_BASE        0x14002000u
 #define OVL_EN           0x000Cu
@@ -50,13 +52,7 @@
 #define OVL_L0_PITCH     0x0F44u
 #define OVL0_2L_EN       0x100Cu
 
-#define EDP_BASE         0x11B70000u
-#define EDP_APB_WSTRB    0x2010u
-#define EDP_TOP_PWR      0x2000u
-#define EDP_ENC0_CTRL    0x3000u
-#define EDP_SECURE11     0x402Cu
-#define EDP_MUTE_ENC     ((1u << 3) | (1u << 2))
-#define EDP_MUTE_SEC     ((1u << 4) | (1u << 3))
+/* Le TX eDP est entièrement géré par edp.c (réinit + training). */
 
 #define GPIO_BASE        0x10005000u
 #define GPIO_DOUT        0x100u        /* + groupe*16, SET +4, RST +8 */
@@ -111,7 +107,6 @@ void cm1406_display_restore(void) {
     log_kv("display_ovl_src_size_raw", src_size);
     log_kv("display_ovl_pitch_raw", pitch_raw);
     log_kv("display_ovl_en_before", *reg32(OVL0_BASE, OVL_EN));
-    log_kv("display_edp_pwr_before", *reg32(EDP_BASE, EDP_TOP_PWR));
     if (fb == 0 || (fb & 0xFFFu) != 0 || (uint64_t)fb < DRAM_BASE || (uint64_t)fb >= DRAM_LIMIT) {
         cm1406_uart_puts("display=ABANDON (adresse FB OVL_L0_ADDR invraisemblable)\n");
         return;
@@ -137,15 +132,13 @@ void cm1406_display_restore(void) {
     gpio_out(PAD_PP3300_EDP, 1);
     delay_ms(120);
 
-    /* 4. Dé-mute du TX eDP et repowering (inverse de mtk_edp_tx_disable). */
-    *reg32(EDP_BASE, EDP_APB_WSTRB) = 0x11;
-    *reg32(EDP_BASE, EDP_ENC0_CTRL) &= ~EDP_MUTE_ENC;
-    *reg32(EDP_BASE, EDP_APB_WSTRB) = 0x11;
-    *reg32(EDP_BASE, EDP_SECURE11) &= ~EDP_MUTE_SEC;
-    *reg32(EDP_BASE, EDP_APB_WSTRB) = 0;
-    *reg32(EDP_BASE, EDP_TOP_PWR) = 1;
-    delay_ms(20);
-    log_kv("display_edp_pwr_after", *reg32(EDP_BASE, EDP_TOP_PWR));
+    /* 4. Réinit TX/PHY/AUX + EDID + link training (edp.c). Un simple
+     * dé-mute + TOP_PWR=1 (correctif PR #41) ne suffit pas : la coupure
+     * TOP_PWR_STATE=0 + rail panneau perd l'état du lien, et le panneau
+     * réalimenté exige un réentraînement. Retour terrain : toujours noir
+     * avec le seul dé-mute. */
+    int edp_ret = cm1406_edp_init_and_train(w, h);
+    log_kv("display_edp_ret", (uint64_t)(uint32_t)edp_ret);
 
     /* 5. Motif de test (bandes de couleur, indépendant de la résolution). */
     static const uint32_t colors[4] = { 0x00FFFFFFu, 0x00FF0000u, 0x0000FF00u, 0x000000FFu };
@@ -163,6 +156,10 @@ void cm1406_display_restore(void) {
     *reg32(OVL0_BASE, OVL0_2L_EN) |= 1u;
     *reg32(OVL0_BASE, OVL_EN) = 1;
     log_kv("display_ovl_en_after", *reg32(OVL0_BASE, OVL_EN));
+
+    /* 6b. Dé-mute vidéo TX (TU + unmute), après l'armement OVL —
+     * même enchaînement que le firmware (enable après rendu). */
+    cm1406_edp_enable();
 
     /* 7. Backlight : enable puis PWM (pleine luminosité, comme le firmware). */
     gpio_out(PAD_BL_EN, 1);

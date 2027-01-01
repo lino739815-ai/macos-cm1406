@@ -95,7 +95,7 @@ detect_family() {
     fi
     FAMILY=unknown
     case "$_id" in
-        debian|ubuntu|linuxmint|pop|elementary|raspbian|kali|mx|zorin|deepin|neon)
+        debian|ubuntu|linuxmint|pop|elementary|raspbian|kali|mx|zorin|deepin|neon|permux)
             FAMILY=debian ;;
         fedora|rhel|centos|rocky|almalinux|oraclelinux|nobara|ultramarine)
             FAMILY=fedora ;;
@@ -119,7 +119,7 @@ detect_family() {
 # Paquets système par famille (python3, pip, make — rien d'autre n'est requis)
 family_pkgs() {
     case "$FAMILY" in
-        debian) echo "python3 python3-pip make" ;;
+        debian) echo "python3 python3-pip python3-venv make" ;;  # python3-venv: requis pour `python3 -m venv` sur Debian (Permux inclus)
         fedora) echo "python3 python3-pip make" ;;
         arch)   echo "python python-pip make" ;;
         suse)   echo "python3 python3-pip make" ;;
@@ -223,6 +223,12 @@ flash_usb() {
             return 0
         fi
     fi
+    # Bureau (GNOME/KDE, Permux inclus) : l'automontage peut monter les
+    # anciennes partitions de la clé ; on les démonte avant l'écriture brute.
+    for _part in "$FLASH_DEV"*; do
+        [ -b "$_part" ] || continue
+        umount "$_part" 2>/dev/null || true
+    done
     dd if=build/cm1406-usb.img of="$FLASH_DEV" bs=4M conv=fsync status=progress 2>/dev/null \
         || dd if=build/cm1406-usb.img of="$FLASH_DEV" bs=4M conv=fsync
     sync 2>/dev/null || true
