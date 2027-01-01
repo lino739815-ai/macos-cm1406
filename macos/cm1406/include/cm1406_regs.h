@@ -75,7 +75,9 @@ inline constexpr uint32_t kBatteryAddr   = 0x0f;  /* sbs-battery via tunnel EC (
 
 /* GPIO Tarkin critiques [DÉMONTRÉ gpio-line-names tarkin.dts] */
 inline constexpr uint32_t kGpioHpInt     = 4;    /* HP_INT_ODL (jack RT5650) */
-inline constexpr uint32_t kGpioEdpBlEn   = 13;   /* EDP_BL_EN_1V8 */
+inline constexpr uint32_t kGpioEdpBlEn   = 13;   /* EDP_BL_EN_1V8 (enable-gpios du backlight, skywalker.dtsi) */
+inline constexpr uint32_t kGpioEdpPwr    = 25;   /* EN_PP3300_EDP_X [DÉMONTRÉ tarkin.dts — docs/HARDWARE.md] */
+inline constexpr uint32_t kGpioEdpHpd    = 28;   /* HPD panneau eDP [DÉMONTRÉ tarkin.dts — docs/HARDWARE.md] */
 inline constexpr uint32_t kGpioTchscrInt = 15;   /* TCHSCR_INT_1V8_ODL */
 inline constexpr uint32_t kGpioCodecPwr  = 30;   /* CODEC_PWR_SOC_EN */
 inline constexpr uint32_t kGpioEcInt     = 132;  /* EC_AP_INT_ODL */
@@ -122,7 +124,25 @@ inline constexpr const char* kGpuCompatible = "arm,mali-valhall-jm"; /* + mediat
  *           -> connecteur hdmi-connector. DP-TX@11b60000 (SPI 199) pour USB-C DP. */
 inline constexpr uint64_t kEdpTxBase  = 0x11b70000ull; inline constexpr uint32_t kEdpTxSpi = 380;
 inline constexpr uint64_t kDpTxBase   = 0x11b60000ull; inline constexpr uint32_t kDpTxSpi = 199;
+inline constexpr uint64_t kDpTxSize   = 0x5000ull;    /* mt8189.dtsi dp-tx@11b60000 */
 inline constexpr uint64_t kDsi0Base   = 0x14016000ull; inline constexpr uint32_t kDsi0Spi = 326;
+inline constexpr uint64_t kDsi0Size   = 0x1000ull;    /* mt8189.dtsi dsi@14016000 */
+
+/* --- Pipeline d'affichage MT8189 (mt8189.dtsi, compatible mediatek,mt8189-disp-*) [DÉMONTRÉ] ---
+ * Pas de nœud mdp@ sur MT8189 : la composition passe par OVL/RDMA sous
+ * MMSYS (0x14000000), pilotée par le mutex et le GCE (CMDQ). */
+inline constexpr uint64_t kMmsysBase      = 0x14000000ull; inline constexpr uint32_t kMmsysSize      = 0x1000;
+inline constexpr uint64_t kDispMutexBase  = 0x14001000ull; inline constexpr uint32_t kDispMutexSpi   = 332;
+inline constexpr uint64_t kDispOvl0Base   = 0x14002000ull; inline constexpr uint32_t kDispOvl0Spi    = 302; /* disp_ovl0_4l */
+inline constexpr uint64_t kDispOvl1Base   = 0x14003000ull; inline constexpr uint32_t kDispOvl1Spi    = 304; /* disp_ovl1_4l */
+inline constexpr uint64_t kDispRdma0Base  = 0x14006000ull; inline constexpr uint32_t kDispRdma0Spi   = 308;
+inline constexpr uint64_t kDispRdma1Base  = 0x14007000ull; inline constexpr uint32_t kDispRdma1Spi   = 309;
+inline constexpr uint64_t kDispColorBase  = 0x14008000ull; inline constexpr uint32_t kDispColorSpi   = 310;
+inline constexpr uint64_t kDispCcorrBase  = 0x1400a000ull; inline constexpr uint32_t kDispCcorrSpi   = 312;
+inline constexpr uint64_t kDispAalBase    = 0x1400e000ull; inline constexpr uint32_t kDispAalSpi     = 316;
+inline constexpr uint64_t kDispGammaBase  = 0x14010000ull; inline constexpr uint32_t kDispGammaSpi   = 318;
+inline constexpr uint64_t kDispDitherBase = 0x14012000ull; inline constexpr uint32_t kDispDitherSpi  = 320;
+inline constexpr uint32_t kDispCompSize   = 0x1000;   /* chaque bloc disp-* du DTS */
 inline constexpr uint64_t kDispPwmBase = 0x1100e000ull; inline constexpr uint32_t kDispPwmSpi = 471;
 inline constexpr uint32_t kEdpMaxLanes = 4;
 inline constexpr uint32_t kEdpMaxLinkrateMhz = 5400;

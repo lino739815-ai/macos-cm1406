@@ -15,7 +15,8 @@ $CXX -std=c++20 -O2 -Wall -Wextra -Werror \
   -c cm1406_platform.cc -o /tmp/cm1406_platform.o
 for f in cm1406_emmc.cc cm1406_usb.cc cm1406_pcie.cc cm1406_ec.cc cm1406_battery.cc \
          cm1406_i2chid.cc cm1406_display.cc cm1406_hdmi.cc cm1406_audio.cc \
-         cm1406_wifi.cc cm1406_gpu.cc; do
+         cm1406_wifi.cc cm1406_gpu.cc cm1406_dsi.cc cm1406_dp.cc \
+         cm1406_mdp.cc cm1406_panel.cc; do
   $CXX -std=c++20 -O2 -Wall -Wextra -Werror \
     -target aarch64-macos-none \
     -I../../include -I../include -I. \
