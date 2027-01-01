@@ -14,8 +14,9 @@
  *   4. sinon : boucle WFI (le journal UART est le livrable de cette phase).
  *
  * [EXPÉRIMENTAL] Le chemin (3) n'a jamais été exécuté sur matériel à ce jour.
- * Le build par défaut (Makefile) ne l'active que si CM1406_ENABLE_XNU_JUMP=1
- * ET qu'un bundle est fourni par boot/fit/mkpayload.py.
+ * Le saut n'a lieu que si le bit0 des flags du bundle est posé
+ * (mkpayload.py --allow-jump) ET que le SHA-256 du bundle est valide ;
+ * sinon le payload reste une sonde (WFI). Voir try_bundle() ci-dessous.
  */
 #include <stdint.h>
 #include <stddef.h>

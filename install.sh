@@ -30,6 +30,10 @@ Usage: ./install.sh [--check-only] [--skip-deps] [--flash /dev/sdX] [--help]
   --skip-deps     saute l'installation des paquets et le bootstrap ziglang
   --flash DEV     après le build, écrit l'image sur DEV (clé USB externe
                   uniquement ; confirmation "FLASHER" tapée exigée)
+  --with-mac-bundle KC ADT BA
+                  payload = stage0 + bundle XNU (saut EL1 autorisé).
+                  KC = kernelcache VMAPPLE patche, ADT = arbre Apple,
+                  BA = boot_args. Voir docs/INSTALLER_DEVICE.md
   --help          cette aide
 EOF
 }
@@ -52,6 +56,15 @@ while [ $# -gt 0 ]; do
         --skip-deps) SKIP_DEPS=1 ;;
         --flash) shift; [ $# -gt 0 ] || die "--flash exige un périphérique (ex: --flash /dev/sdX)"; FLASH_DEV=$1 ;;
         --flash=*) FLASH_DEV=${1#--flash=} ;;
+        --with-mac-bundle)
+            [ $# -ge 4 ] || die "--with-mac-bundle exige <kernelcache> <adt> <boot_args>"
+            shift; KC=$1; shift; ADT=$1; shift; BA=$1
+            [ -f "$KC" ] || die "kernelcache introuvable: $KC"
+            [ -f "$ADT" ] || die "ADT introuvable: $ADT"
+            [ -f "$BA" ] || die "boot_args introuvable: $BA"
+            CM1406_KERNELCACHE=$KC; CM1406_ADT=$ADT; CM1406_BOOT_ARGS=$BA
+            export CM1406_KERNELCACHE CM1406_ADT CM1406_BOOT_ARGS
+            echo "bundle macOS: kernelcache=$KC adt=$ADT boot_args=$BA (saut EL1 autorisé)" ;;
         *) die "option inconnue: $1 (voir --help)" ;;
     esac
     shift
@@ -299,4 +312,17 @@ else
 fi
 
 print_instructions
+if [ -n "${CM1406_KERNELCACHE:-}" ]; then
+    cat <<'EOF'
+Bundle macOS présent -> installateur appareil prêt : build/cm1406-device-installer.tar.gz
+(aussi embarqué dans CM1406DATA de la clé). Sur le CM1406 (VT2, login chronos) :
+  tar -xzf cm1406-device-installer.tar.gz
+  sudo sh cm1406-device-installer/cm1406-device-install.sh            # dry-run
+  sudo sh cm1406-device-installer/cm1406-device-install.sh --execute  # efface l'eMMC + installe
+Détails, dangers, recovery : docs/INSTALLER_DEVICE.md
+EOF
+else
+    echo "Image SONDE (sans bundle) : l'installateur appareil refusera d'effacer ChromeOS."
+    echo "Installation interne : ./install.sh --with-mac-bundle <kernelcache> <adt> <boot_args>"
+fi
 echo "install.sh: terminé (artefacts dans build/)"

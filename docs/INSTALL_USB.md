@@ -56,6 +56,16 @@ sh installer/stage2/cm1406-install --fit build/payload.fit --target /dev/sdX --e
 Refus explicite de `/dev/mmcblk*`, `/dev/nvme*`, `/dev/sda` : jamais d'écriture
 sur le disque interne.
 
+## Installateur sur l'appareil (VT2 — opt-in, destructif gardé)
+
+Depuis VT2 sous ChromeOS (ou un Linux live), `installer/device/cm1406-device-install.sh`
+installe le payload sur l'eMMC **interne** et efface ChromeOS — uniquement
+avec `--execute`, un bundle macOS présent (`./install.sh --with-mac-bundle …`)
+et deux confirmations tapées ; dry-run par défaut, refus si la source est la
+sonde seule. Procédure complète, dangers et recovery :
+[`INSTALLER_DEVICE.md`](INSTALLER_DEVICE.md). Le stage2 ci-dessus reste le
+chemin **USB-seul**, sans aucune écriture interne.
+
 ## Restauration des flags
 
 ```sh

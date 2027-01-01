@@ -14,12 +14,50 @@ make -C boot/stage0 clean >/dev/null 2>&1 || true
 make -C boot/stage0
 cp boot/stage0/stage0.bin build/stage0.bin
 
-echo "== FIT sonde"
-python3 boot/fit/mkpayload.py --stage0 build/stage0.bin --out build/payload.bin
+echo "== FIT (sonde, ou bundle macOS si CM1406_KERNELCACHE est défini)"
+if [ -n "${CM1406_KERNELCACHE:-}" ]; then
+  if [ -z "${CM1406_ADT:-}" ] || [ -z "${CM1406_BOOT_ARGS:-}" ]; then
+    echo "ERREUR build_all: bundle incomplet (CM1406_KERNELCACHE + CM1406_ADT + CM1406_BOOT_ARGS requis ensemble)" >&2
+    exit 1
+  fi
+  python3 boot/fit/mkpayload.py --stage0 build/stage0.bin \
+    --kernelcache "$CM1406_KERNELCACHE" --adt "$CM1406_ADT" --boot-args "$CM1406_BOOT_ARGS" \
+    --allow-jump --out build/payload.bin
+  BUNDLE_PRESENT=1
+else
+  python3 boot/fit/mkpayload.py --stage0 build/stage0.bin --out build/payload.bin
+  BUNDLE_PRESENT=0
+fi
 python3 boot/fit/mk_fit.py --kernel build/payload.bin --out build/payload.fit
 
-echo "== image USB (sonde)"
-python3 installer/tools/make_usb.py --fit build/payload.fit --out build/cm1406-usb.img --size-mib 512
+echo "== installateur appareil (archive pour CM1406DATA)"
+BUNDLE_PRESENT=$BUNDLE_PRESENT python3 - <<'PYEOF2'
+import hashlib, os, pathlib, tarfile
+bundle = os.environ.get("BUNDLE_PRESENT") == "1"
+stage = pathlib.Path("build/device-stage")
+stage.mkdir(parents=True, exist_ok=True)
+for name in ["cm1406-device-install.sh", "write_table.py", "CM1406_INSTALLER_ROOT"]:
+    (stage / name).write_bytes(pathlib.Path("installer/device", name).read_bytes())
+fit = pathlib.Path("build/payload.fit").read_bytes()
+(stage / "payload.fit").write_bytes(fit)
+(stage / "SHA256SUMS").write_text(f"{hashlib.sha256(fit).hexdigest()}  payload.fit\n")
+if bundle:
+    (stage / "MACOS_BUNDLE_PRESENT").write_text(
+        "Bundle macOS présent : le stage0 sautera en EL1 vers XNU (flags bit0 + SHA-256 vérifiés).\n")
+def _add(tf, path):
+    ti = tf.gettarinfo(path, arcname=path.name)
+    ti.mtime = 0; ti.uid = ti.gid = 0; ti.uname = ti.gname = ""
+    with open(path, "rb") as f:
+        tf.addfile(ti, f)
+for out in ["build/system.tar.gz", "build/cm1406-device-installer.tar.gz"]:
+    with tarfile.open(out, "w:gz") as tf:
+        for name in sorted(os.listdir(stage)):
+            _add(tf, stage / name)
+print(f"installateur appareil ({'bundle macOS' if bundle else 'sonde'}) -> build/cm1406-device-installer.tar.gz")
+PYEOF2
+
+echo "== image USB"
+python3 installer/tools/make_usb.py --fit build/payload.fit --data build/system.tar.gz --out build/cm1406-usb.img --size-mib 512
 
 echo "== syntaxe pilotes (optionnel)"
 if python3 -c "import ziglang" >/dev/null 2>&1; then
