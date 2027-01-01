@@ -6,8 +6,8 @@ CC=${CC:-python3 -m ziglang cc}
 CXX=${CXX:-python3 -m ziglang c++}
 OUT=${OUT:-build/user}
 mkdir -p "$OUT"
-for src in cm1406-wifid.cc cm1406-btfw.cc brightness.cc; do
+for src in cm1406-wifid.cc cm1406-btfw.cc cm1406-audiod.cc brightness.cc; do
   echo "CXX $src"
   $CXX -std=c++20 -O2 -Wall -Wextra -I../include "$src" -o "$OUT/${src%.cc}"
 done
-echo "binaires : $OUT/{cm1406-wifid,cm1406-btfw,brightness}"
+echo "binaires : $OUT/{cm1406-wifid,cm1406-btfw,cm1406-audiod,brightness}"
