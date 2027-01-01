@@ -542,7 +542,8 @@ static void update_swing_preemph(const uint8_t adjust[2]) {
         uint8_t v = (uint8_t)(swing | (pre << 3) |
                               (swing == 3 ? 0x4 : 0) | (pre == 3 ? 0x20 : 0));
         (void)aux_wr8(DPCD_TRAIN_SET + lane, v);
-        phy_mask(driving_off[lane], (swing << 1) | (pre << 5), 0x46u);
+        /* masque = GENMASK(2,1) swing | GENMASK(6,5) pre-emphasis = 0x66 */
+        phy_mask(driving_off[lane], (swing << 1) | (pre << 5), 0x66u);
     }
 }
 
@@ -551,7 +552,7 @@ static void train_changemode(void) {
     delay_us(10);
     phy_mask(PHY_SW_RST, 0x1u, 0x1u);
     for (int i = 0; i < 4; i++)
-        phy_mask(driving_off[i], 0x11u, 0x11u | 0x46u);  /* swing/preemph en + valeurs à 0 */
+        phy_mask(driving_off[i], 0x11u, 0x77u);  /* EN(bits4,0) + VAL(bits2:1,6:5) à 0 */
     tx_mask(TX_TOP_SWING_EMP, 0, 0x0F0F0F0Fu);
     delay_ms(2);
 }

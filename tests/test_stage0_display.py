@@ -60,6 +60,8 @@ class TestStage0DisplayRestore(unittest.TestCase):
         self.assertIn("aux_read(AUX_NATIVE_RD", self.e)
         self.assertIn("edp_hpd_high", self.e)                       # attente HPD loguée
         self.assertIn("waited < 2000", self.e)                  # HPD : marge panneau lent
+        self.assertIn("(pre << 5), 0x66u", self.e)              # masque swing|preemph complet
+        self.assertNotIn(", 0x46u)", self.e)                      # bug PR42 : bit5 perdu
         self.assertIn("backlight_blink_code", self.d)             # diagnostic sans série
         self.assertIn("display_edp_ret2", self.d)                 # retry cycle rail
         self.assertIn("0x11B70000", self.e)                         # base TX eDP
