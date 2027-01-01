@@ -18,3 +18,4 @@ firmware/external/
 !firmware/redistributable/**/*.bin
 a.out
 *.o
+.venv/

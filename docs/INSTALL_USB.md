@@ -10,11 +10,22 @@
 
 ## Stage 1 — construire et écrire la clé
 
+**Automatique (toutes distros Linux)** : `./install.sh` installe les
+dépendances, teste, construit et audite les graphiques ;
+`./install.sh --flash /dev/sdX` ajoute l'écriture de la clé (gardes +
+confirmation `FLASHER`, refus des disques internes). Voir `install.sh
+--help`.
+
+Manuel :
+
 ```sh
 scripts/build_all.sh
 # écrire build/cm1406-usb.img sur une clé USB externe (>= 1 Go, EFFACÉE)
 # balenaEtcher / Rufus / dd if=build/cm1406-usb.img of=/DEV/DE_LA_CLE
 ```
+
+Boot/priorité (Ctrl+U vs Ctrl+D) et sort de ChromeOS :
+[`DUAL_BOOT.md`](DUAL_BOOT.md).
 
 ## Sur la machine (une seule fois)
 
