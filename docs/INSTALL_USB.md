@@ -68,13 +68,29 @@ Vérifie dans l'ordre :
    reflash avec le dépôt à jour ; `install.sh` vérifie désormais la clé
    après écriture (GPT + début de KERN-A identiques à l'image).
 4. **Après Ctrl+U, motif de test ou écran noir** : depthcharge éteint
-   l'écran au handoff (backlight off, eDP muet, rail panneau coupé) ; le
-   stage0 le restaure (rail → dé-mute eDP → motif dans le FB coreboot →
-   OVL → backlight, `boot/stage0/display.c`) avant de boucler en sonde.
+   l'écran au handoff (backlight off, eDP en panne d'alimentation +
+   muet, rail panneau coupé) ; le stage0 le restaure avant de boucler
+   en sonde : rail → réinitialisation du TX eDP + EDID/AUX + **link
+   training** (`boot/stage0/edp.c`, séquence firmware coreboot MT8189 —
+   un simple dé-mute ne suffit pas, la coupure perd l'état du lien) →
+   motif dans le FB coreboot → OVL → dé-mute vidéo → backlight.
    Bandes de couleur visibles = chaîne d'affichage restaurée. Si
-   l'écran reste noir, le journal UART0 (`display_*=...`) dira où la
-   restauration s'est arrêtée : c'est ce journal qu'il faut rapporter.
+   l'écran reste noir, le journal UART0 (`display_*=...`, `edp_*=...`)
+   dira où la restauration s'est arrêtée (HPD jamais haut ? EDID KO ?
+   training FAIL ?) : c'est ce journal qu'il faut rapporter.
    Sans adaptateur série USB-C, aucun verdict fin n'est possible.
+
+5. **Cas Permux** (Debian 13 CM1406 installée en interne) : l'écran
+   noir **ne vient pas de Permux**. Avec les flags GBB `0x19` du guide
+   Permux, le bit « démarrage USB forcé » fait démarrer la clé en
+   premier à chaque allumage (clé insérée = notre stage0 démarré,
+   clé retirée = Permux). depthcharge éteint l'écran au handoff pour
+   *tout* payload ; Linux (Permux) réentraîne l'eDP lui-même au boot,
+   notre stage0 le fait maintenant aussi. Côté hôte, `install.sh`
+   reconnaît Permux comme famille Debian (paquets + démontage des
+   partitions de la clé avant flash, l'automontage du bureau pouvant
+   sinon gêner l'écriture) : la clé construite sous Permux est
+   identique à celle construite sous n'importe quelle Debian.
 
 ## Stage 2 (optionnel, reconstruction sur l'appareil)
 
