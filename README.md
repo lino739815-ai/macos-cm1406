@@ -32,28 +32,55 @@ OR MIT) : registres, IRQ, variantes de SKU — rien n'est inventé.
 | Wi-Fi | MT7925 | MT7925 (même puce, mêmes firmwares) |
 | Bureau | accéléré | framebuffer linéaire seul candidat |
 
-## Démarrage rapide (phase sonde)
+## Démarrage rapide — une seule commande
 
-**Toutes distributions Linux, en 1 commande** (détection de distro,
-dépendances, bootstrap ziglang en venv local, tests, build, audit
-graphiques) :
+### Étape 1 — sur l'hôte Linux : tout, automatiquement
 
 ```sh
-sudo bash install.sh                # TOUT : dépendances + tests + build + flash AUTO de la clé USB détectée
-./install.sh --flash /dev/sdX       # idem mais clé choisie à la main (confirmation FLASHER)
+sudo bash install.sh
+```
+
+C'est la seule commande à taper : dépendances selon la distro, tests,
+build, **détection automatique de la clé USB** (seuls les disques USB
+amovibles sont candidats — les disques internes sont exclus) et flash de
+la clé après confirmation de son nom. Alternatives :
+
+```sh
+./install.sh --flash /dev/sdX       # clé choisie à la main (confirmation FLASHER)
 ./install.sh --check-only           # dépendances + tests seulement
 ```
 
-**Installation sur l'eMMC interne** (efface ChromeOS — gardes + confirmations,
-depuis VT2 sous ChromeOS) : build avec bundle puis installeur sur l'appareil :
+### Étape 2 — sur le CM1406 : Wi-Fi, macOS téléchargé et patché sur place
+
+Depuis VT2 (ChromeOS, mode développeur) ou une fois l'archive dézippée :
 
 ```sh
-./install.sh --with-mac-bundle <kernelcache patche> <adt> <boot_args> --flash /dev/sdX
-# sur le CM1406, VT2 (chronos) :
-#   tar -xzf cm1406-device-installer.tar.gz && sudo sh cm1406-device-installer/cm1406-device-install.sh
+tar -xzf cm1406-device-installer.tar.gz
+sudo sh cm1406-device-installer/cm1406-device-install.sh --download-macos --ipsw-url <URL-IPSW>
 ```
 
-Procédure complète : [`docs/INSTALLER_DEVICE.md`](docs/INSTALLER_DEVICE.md).
+L'installateur demande le Wi-Fi si le réseau est injoignable, télécharge
+l'IPSW macOS (URL aussi via `CM1406_IPSW_URL` ou fichier `ipsw-url.txt`),
+extrait le kernelcache, applique les correctifs VMAPPLE **sur l'appareil**,
+reconstruit le bundle + FIT, pose le marqueur de bundle et vérifie les
+SHA-256. Limite v1 assumée : les IPSW où le kernelcache n'existe qu'à
+l'intérieur des images `.dmg` scellées chiffrées sont refusés avec un
+message explicite — extraction sur l'hôte + `--with-mac-bundle` classique
+dans ce cas. Aucun binaire Apple n'est jamais commité : téléchargé
+uniquement au moment de l'installation.
+
+### Étape 3 — écriture sur l'eMMC interne (gardée, jamais automatique)
+
+```sh
+./install.sh --with-mac-bundle <kernelcache patche> <adt> <boot_args>   # voie hôte classique
+sudo sh cm1406-device-install.sh --execute --target /dev/mmcblkX          # sur l'appareil
+```
+
+Dry-run par défaut ; l'exécution exige le marqueur de bundle, une cible
+différente de la source, la saisie du nom exact de la cible et la phrase
+`EFFACE-CHROMEOS-ET-INSTALLE-MACOS`. **Garde la clé de recovery ChromeOS
+avant** : l'effacement est définitif. Procédure complète et dangers :
+[`docs/INSTALLER_DEVICE.md`](docs/INSTALLER_DEVICE.md).
 
 Équivalent manuel :
 
@@ -65,12 +92,14 @@ scripts/check_graphics.sh   # inventaire des pilotes graphiques
 ```
 
 Dual-boot et priorité de boot sur Chromebook — fonctionnement réel
-(Ctrl+U/Ctrl+D, pas de priorité persistante) et pourquoi ChromeOS n'est
-jamais supprimé automatiquement : [`docs/DUAL_BOOT.md`](docs/DUAL_BOOT.md).
+(Ctrl+U/Ctrl+D, pas de priorité persistante) et pourquoi ChromeOS n'est supprimé que par l'installateur appareil
+gardé (étape 3), jamais automatiquement depuis l'hôte :
+[`docs/DUAL_BOOT.md`](docs/DUAL_BOOT.md).
 Inventaire graphiques vérifié : [`docs/GRAPHICS_DRIVERS.md`](docs/GRAPHICS_DRIVERS.md).
 
-Écrivez `build/cm1406-usb.img` sur une clé USB externe (≥ 1 Go, effacée),
-activez le mode développeur sur le CM1406, posez les flags à la main :
+Si tu n'utilises pas l'auto-flash, écris `build/cm1406-usb.img` sur une
+clé USB externe (≥ 1 Go, effacée). Active le mode développeur sur le
+CM1406, pose les flags à la main :
 
 ```sh
 sudo crossystem dev_boot_usb=1 dev_boot_signed_only=0
@@ -103,7 +132,7 @@ mémoire, GIC. Protocole complet : `docs/INSTALL_USB.md`,
 | `macos/cm1406/user/` | démons (Wi-Fi, BT firmware, luminosité) |
 | `macos/graphics/` | framebuffer linéaire `IOMobileFramebufferLegacy` |
 | `macos/metal/` | plugin Metal : stub honnête `BLOCKED` (voir `docs/GRAPHICS.md`) |
-| `installer/` | stage1 hôte (USB GPT), stage2 sur l'appareil, stage3 (plists) |
+| `installer/` | stage1 hôte (USB GPT + `detect_usb.sh`), installateur VT2 de l'appareil (Wi-Fi, téléchargement, patch, écriture eMMC gardée), stage3 (plists) |
 | `tools/` | DTB→ADT, `boot_args`, Mach-O, inventaire lecture seule |
 | `hardware/` | inventaire machine épinglé (`compatibility.json` → matrice) |
 | `firmware/` | firmwares MT7925 redistribuables (SHA-256) ; externe documenté |
@@ -115,11 +144,21 @@ Aucun composant n'est `WORKING` : tout est `DEVELOPMENT`, `RESEARCH`,
 `hardware/compatibility.json`. Un statut `WORKING` exigera un journal
 reproductible (commande, date, matériel) — règle `AGENTS.md`.
 
+La suite de tests du dépôt compte 59 tests unitaires (détection USB,
+téléchargement/extract/patch/reconstruction sur IPSW synthétique,
+écriture GPT+FIT sur fichier factice, refus sans bundle/cible/canal…).
+`[EXPÉRIMENTAL, testé en bac à sable]` : aucun téléchargement réel ni
+boot XNU n'a encore été observé sur matériel réel.
+
 ## Règles du dépôt
 
-- **Aucune écriture** sur le firmware (la NOR du BIOS est intouchable),
-  ni sur l'eMMC interne : essais sur clé USB uniquement.
-- **Aucun fichier Apple** dans Git (kernelcache/IPSW fournis localement).
+- **Aucune écriture sur le firmware** : la NOR du BIOS (SPI) est
+  intouchable, sans exception. L'hôte n'écrit jamais un disque interne ;
+  seule exception gardée : l'installateur VT2 de l'appareil écrit le
+  payload sur l'eMMC avec `--execute`, marqueur de bundle, cible ≠ source
+  et double confirmation tapée (étape 3 ci-dessus).
+- **Aucun fichier Apple** dans Git : kernelcache/IPSW fournis localement
+  ou téléchargés au moment de l'installation sur l'appareil.
 - **Aucun résultat inventé** : compilation ≠ boot, sonde ≠ pilote prouvé.
 
 ## Licence et cadre légal
