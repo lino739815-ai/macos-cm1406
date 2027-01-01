@@ -36,8 +36,18 @@ import hashlib, os, pathlib, tarfile
 bundle = os.environ.get("BUNDLE_PRESENT") == "1"
 stage = pathlib.Path("build/device-stage")
 stage.mkdir(parents=True, exist_ok=True)
-for name in ["cm1406-device-install.sh", "write_table.py", "CM1406_INSTALLER_ROOT"]:
+for name in ["cm1406-device-install.sh", "write_table.py", "CM1406_INSTALLER_ROOT", "extract_ipsw.py"]:
     (stage / name).write_bytes(pathlib.Path("installer/device", name).read_bytes())
+# Outils de reconstruction sur l'appareil (télécharger -> patcher -> FIT) :
+for _src, _dst in [("macos/cm1406/xnu/patch_xnu_cm1406.py", "patch_xnu_cm1406.py"),
+                   ("tools/handoff/macho.py", "macho.py"),
+                   ("boot/fit/mkpayload.py", "mkpayload.py"),
+                   ("boot/fit/mk_fit.py", "mk_fit.py"),
+                   ("tools/device-tree/fdt.py", "fdt.py"),
+                   ("build/stage0.bin", "stage0.bin")]:
+    (stage / _dst).write_bytes(pathlib.Path(_src).read_bytes())
+if os.environ.get("CM1406_IPSW_URL"):
+    (stage / "ipsw-url.txt").write_text(os.environ["CM1406_IPSW_URL"].strip() + "\n")
 fit = pathlib.Path("build/payload.fit").read_bytes()
 (stage / "payload.fit").write_bytes(fit)
 (stage / "SHA256SUMS").write_text(f"{hashlib.sha256(fit).hexdigest()}  payload.fit\n")

@@ -39,8 +39,8 @@ dépendances, bootstrap ziglang en venv local, tests, build, audit
 graphiques) :
 
 ```sh
-./install.sh                        # résumé + image USB dans build/
-./install.sh --flash /dev/sdX       # idem + écriture sur TA clé USB externe
+sudo bash install.sh                # TOUT : dépendances + tests + build + flash AUTO de la clé USB détectée
+./install.sh --flash /dev/sdX       # idem mais clé choisie à la main (confirmation FLASHER)
 ./install.sh --check-only           # dépendances + tests seulement
 ```
 

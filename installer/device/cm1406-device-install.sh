@@ -21,6 +21,8 @@ TARGET_DEV=${CM1406_TARGET_DEV:-""}
 SOURCE_DEV=${CM1406_SOURCE_DEV:-""}
 ALLOW_FILE_TARGET=${CM1406_ALLOW_FILE_TARGET:-0}
 EXECUTE=0
+DOWNLOAD=0
+IPSW_URL=""
 PHRASE="EFFACE-CHROMEOS-ET-INSTALLE-MACOS"
 
 usage() {
@@ -31,6 +33,10 @@ Usage: sh cm1406-device-install.sh [--execute] [--target /dev/XX] [--help]
   --execute       écrit réellement (exige un bundle macOS dans la source,
                   le nom exact de la cible, puis la phrase $PHRASE)
   --target DEV    périphérique cible explicite (défaut : auto-détection eMMC)
+  --download-macos  télécharge macOS (IPSW) via Wi-Fi/réseau, extrait le
+                  kernelcache, applique les correctifs VMAPPLE et reconstruit
+                  le bundle sur l'appareil (si adt.bin/boot_args.bin fournis)
+  --ipsw-url URL    URL de l'IPSW (ou CM1406_IPSW_URL, ou fichier ipsw-url.txt)
   --help          cette aide
 
 Variables (tests/avancés) : CM1406_SOURCE_DIR, CM1406_SOURCE_DEV,
@@ -53,12 +59,105 @@ sha256_of() {
     fi
 }
 
+ensure_network() {
+    # $1 = URL cible. file:// = local (tests) : pas de réseau requis.
+    case "$1" in
+        file://*) return 0 ;;
+    esac
+    if command -v curl >/dev/null 2>&1 && curl -fs --max-time 10 -r 0-0 -o /dev/null "$1" 2>/dev/null; then
+        return 0
+    fi
+    echo "Réseau injoignable pour $1"
+    if [ -z "${CM1406_NO_WIFI_PROMPT:-}" ] && command -v nmcli >/dev/null 2>&1; then
+        echo "Réseaux Wi-Fi visibles :"
+        nmcli -t -f SSID dev wifi list 2>/dev/null | head -n 10 || true
+        printf "SSID Wi-Fi (Entrée = abandon) : "
+        read -r _ssid || _ssid=""
+        [ -n "$_ssid" ] || return 1
+        printf "Mot de passe Wi-Fi (masqué ; Entrée = réseau ouvert) : "
+        stty -echo 2>/dev/null || true
+        read -r _pw || _pw=""
+        stty echo 2>/dev/null || true
+        echo
+        if [ -n "$_pw" ]; then
+            nmcli dev wifi connect "$_ssid" password "$_pw" >/dev/null 2>&1 || return 1
+        else
+            nmcli dev wifi connect "$_ssid" >/dev/null 2>&1 || return 1
+        fi
+        sleep 3
+        curl -fs --max-time 10 -r 0-0 -o /dev/null "$1" 2>/dev/null && return 0
+        return 1
+    fi
+    echo "Connecte le Wi-Fi d'abord (ChromeOS : icône réseau bas-droite, puis relance ; VT2 n'a pas de GUI Wi-Fi propre)."
+    return 1
+}
+
+download_macos() {
+    URL=${IPSW_URL:-${CM1406_IPSW_URL:-}}
+    if [ -z "$URL" ] && [ -f "$SRC_DIR/ipsw-url.txt" ]; then
+        URL=$(head -n 1 "$SRC_DIR/ipsw-url.txt" | tr -d ' \r')
+    fi
+    [ -n "$URL" ] || die "aucune URL IPSW configurée: --ipsw-url <url>, CM1406_IPSW_URL, ou fichier ipsw-url.txt à côté de l'installateur (récupère l'URL UniversalMac sur ipsw.me ou mesu.apple.com)"
+    [ -f "$SRC_DIR/extract_ipsw.py" ] || die "extract_ipsw.py absent de $SRC_DIR (archive incomplète ?)"
+    DEST=${CM1406_DOWNLOAD_DIR:-$SRC_DIR}
+    mkdir -p "$DEST" 2>/dev/null || true
+    if [ ! -w "$DEST" ]; then
+        DEST=/tmp/cm1406-macos
+        mkdir -p "$DEST"
+    fi
+    ensure_network "$URL" || die "pas de réseau: connecte le Wi-Fi puis relance --download-macos"
+    echo "== téléchargement de macOS (IPSW) -> $DEST/macos.ipsw"
+    if command -v curl >/dev/null 2>&1; then
+        curl -L -C - --progress-bar -o "$DEST/macos.ipsw" "$URL" || die "échec du téléchargement (curl)"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -c -O "$DEST/macos.ipsw" "$URL" || die "échec du téléchargement (wget)"
+    else
+        die "ni curl ni wget pour télécharger — installe l'un des deux ou pré-télécharge l'IPSW"
+    fi
+    if [ -n "${CM1406_IPSW_SHA256:-}" ]; then
+        GOT=$(sha256_of "$DEST/macos.ipsw")
+        [ "$GOT" = "$CM1406_IPSW_SHA256" ] || die "SHA-256 IPSW inattendu ($GOT != $CM1406_IPSW_SHA256)"
+        echo "   SHA-256 IPSW: OK"
+    fi
+    echo "== extraction du kernelcache depuis l'IPSW"
+    python3 "$SRC_DIR/extract_ipsw.py" "$DEST/macos.ipsw" "$DEST/extracted" \
+        || die "extraction impossible (voir le message ci-dessus)"
+    PATCHED="$DEST/extracted/kernelcache.patched"
+    if [ -f "$SRC_DIR/patch_xnu_cm1406.py" ]; then
+        echo "== correctifs VMAPPLE (HVC->SMC, vmaddr->phys) sur l'appareil"
+        python3 "$SRC_DIR/patch_xnu_cm1406.py" "$DEST/extracted/kernelcache.bin" --execute --out "$PATCHED" \
+            || die "patch XNU échoué"
+    else
+        echo "   patcher absent de la source: lance patch_xnu_cm1406.py sur l'hôte (macos/cm1406/xnu/)"
+        return 0
+    fi
+    if [ -f "$SRC_DIR/adt.bin" ] && [ -f "$SRC_DIR/boot_args.bin" ] && [ -f "$SRC_DIR/stage0.bin" ] \
+        && [ -f "$SRC_DIR/mkpayload.py" ] && [ -f "$SRC_DIR/mk_fit.py" ]; then
+        echo "== reconstruction du bundle + FIT sur l'appareil"
+        python3 "$SRC_DIR/mkpayload.py" --stage0 "$SRC_DIR/stage0.bin" --kernelcache "$PATCHED" \
+            --adt "$SRC_DIR/adt.bin" --boot-args "$SRC_DIR/boot_args.bin" --allow-jump \
+            --out "$DEST/payload.bin" || die "mkpayload échoué"
+        python3 "$SRC_DIR/mk_fit.py" --kernel "$DEST/payload.bin" --out "$SRC_DIR/payload.fit" \
+            || die "mk_fit échoué"
+        printf '%s  payload.fit\n' "$(sha256_of "$SRC_DIR/payload.fit")" > "$SRC_DIR/SHA256SUMS"
+        printf 'Bundle macOS reconstruit sur l appareil (%s).\n' "$(date)" > "$SRC_DIR/MACOS_BUNDLE_PRESENT"
+        echo "   payload.fit macOS reconstruit, marqueur posé : l'écriture interne est maintenant autorisée"
+    else
+        echo "   adt.bin/boot_args.bin/stage0 absents de la source: payload.fit inchangé."
+        echo "   Place adt.bin + boot_args.bin (outils du dépôt) dans ce dossier pour reconstruire sur l'appareil,"
+        echo "   ou reconstruis le bundle sur l'hôte (--with-mac-bundle)."
+    fi
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --execute) EXECUTE=1 ;;
         --dry-run) EXECUTE=0 ;;
         --target) shift; [ $# -gt 0 ] || die "--target exige un périphérique"; TARGET_DEV=$1 ;;
         --target=*) TARGET_DEV=${1#--target=} ;;
+        --download-macos) DOWNLOAD=1 ;;
+        --ipsw-url) shift; [ $# -gt 0 ] || die "--ipsw-url exige une URL"; IPSW_URL=$1 ;;
+        --ipsw-url=*) IPSW_URL=${1#--ipsw-url=} ;;
         --help|-h) usage; exit 0 ;;
         *) die "option inconnue: $1 (voir --help)" ;;
     esac
@@ -90,9 +189,12 @@ fi
 # --- 1. Source : l'installateur et son payload -------------------------------
 [ -f "$SRC_DIR/CM1406_INSTALLER_ROOT" ] \
     || die "marqueur CM1406_INSTALLER_ROOT absent de $SRC_DIR — lance depuis le dossier de l'installateur appareil"
-FIT="$SRC_DIR/payload.fit"
-[ -f "$FIT" ] || die "payload.fit absent de $SRC_DIR — lance d'abord le build hôte (./install.sh) ou dézippe cm1406-device-installer.tar.gz ici"
 [ -f "$SRC_DIR/write_table.py" ] || die "write_table.py absent de $SRC_DIR (archive incomplète ?)"
+if [ "$DOWNLOAD" -eq 1 ]; then
+    download_macos
+fi
+FIT="$SRC_DIR/payload.fit"
+[ -f "$FIT" ] || die "payload.fit absent de $SRC_DIR — lance d'abord le build hôte (./install.sh), dézippe cm1406-device-installer.tar.gz ici, ou télécharge macOS (--download-macos)"
 FIT_SHA=$(sha256_of "$FIT")
 FIT_SIZE=$(wc -c < "$FIT" | tr -d ' ')
 if [ -f "$SRC_DIR/SHA256SUMS" ]; then
