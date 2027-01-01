@@ -38,11 +38,14 @@ class TestStage0DisplayRestore(unittest.TestCase):
 
     def test_restore_reverses_display_stop(self):
         # rail panneau, réinit+training eDP, OVL, dé-mute, backlight
-        i_rail = self.d.index("gpio_out(PAD_PP3300_EDP, 1)")
-        i_train = self.d.index("cm1406_edp_init_and_train(w, h)")
-        i_ovl = self.d.index("*reg32(OVL0_BASE, OVL_EN) = 1")
-        i_unmute = self.d.index("cm1406_edp_enable();")
-        i_bl = self.d.index("gpio_out(PAD_BL_EN, 1)")
+        # (recherche dans le corps de la fonction : le helper de
+        # clignotement, avant, utilise les mêmes GPIOs)
+        body = self.d[self.d.index("int cm1406_display_restore(void) {"):]
+        i_rail = body.index("gpio_out(PAD_PP3300_EDP, 1)")
+        i_train = body.index("cm1406_edp_init_and_train(w, h)")
+        i_ovl = body.index("*reg32(OVL0_BASE, OVL_EN) = 1")
+        i_unmute = body.index("cm1406_edp_enable();")
+        i_bl = body.index("gpio_out(PAD_BL_EN, 1)")
         self.assertLess(i_rail, i_train)
         self.assertLess(i_train, i_ovl)
         self.assertLess(i_ovl, i_unmute)
@@ -56,6 +59,9 @@ class TestStage0DisplayRestore(unittest.TestCase):
         self.assertIn("DPCD_TRAIN_PAT", self.e)                     # motifs TPS
         self.assertIn("aux_read(AUX_NATIVE_RD", self.e)
         self.assertIn("edp_hpd_high", self.e)                       # attente HPD loguée
+        self.assertIn("waited < 2000", self.e)                  # HPD : marge panneau lent
+        self.assertIn("backlight_blink_code", self.d)             # diagnostic sans série
+        self.assertIn("display_edp_ret2", self.d)                 # retry cycle rail
         self.assertIn("0x11B70000", self.e)                         # base TX eDP
 
     def test_pad_numbers(self):

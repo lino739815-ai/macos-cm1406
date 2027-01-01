@@ -92,9 +92,29 @@ static void log_kv(const char *key, uint64_t v) {
     cm1406_uart_puts("\n");
 }
 
-void cm1406_display_restore(void) {
+/* Diagnostic visible sans adaptateur série : en cas d'échec, le
+ * backlight clignote un code d'étape (l'utilisateur compte). Répété
+ * 6 fois puis laissé allumé ; le retour permet ensuite le WFI de
+ * sonde (ou le saut XNU) sans masquer le verdict UART. */
+static void backlight_blink_code(int code) {
+    for (int rep = 0; rep < 6; rep++) {
+        for (int i = 0; i < code; i++) {
+            gpio_out(PAD_BL_EN, 1);
+            gpio_out(PAD_BL_PWM, 1);
+            delay_ms(700);
+            gpio_out(PAD_BL_EN, 0);
+            gpio_out(PAD_BL_PWM, 0);
+            delay_ms(500);
+        }
+        delay_ms(1600);
+    }
+    gpio_out(PAD_BL_EN, 1);
+    gpio_out(PAD_BL_PWM, 1);
+}
+
+int cm1406_display_restore(void) {
     static int done;
-    if (done) return;
+    if (done) return 0;
     done = 1;
 
     cm1406_uart_puts("display: restauration écran (inverse de display_stop depthcharge)\n");
@@ -107,10 +127,10 @@ void cm1406_display_restore(void) {
     log_kv("display_ovl_src_size_raw", src_size);
     log_kv("display_ovl_pitch_raw", pitch_raw);
     log_kv("display_ovl_en_before", *reg32(OVL0_BASE, OVL_EN));
-    if (fb == 0 || (fb & 0xFFFu) != 0 || (uint64_t)fb < DRAM_BASE || (uint64_t)fb >= DRAM_LIMIT) {
-        cm1406_uart_puts("display=ABANDON (adresse FB OVL_L0_ADDR invraisemblable)\n");
-        return;
-    }
+    int fb_valid = !(fb == 0 || (fb & 0xFFFu) != 0 ||
+                     (uint64_t)fb < DRAM_BASE || (uint64_t)fb >= DRAM_LIMIT);
+    if (!fb_valid)
+        cm1406_uart_puts("display=FB_INVALIDE (OVL_L0_ADDR invraisemblable, on tente quand même le lien)\n");
 
     /* 2. Taille à remplir : pitch*hauteur si cohérents, sinon défaut 1080p/1200p. */
     uint32_t a = src_size & 0xFFFFu, b = (src_size >> 16) & 0xFFFFu;
@@ -139,11 +159,22 @@ void cm1406_display_restore(void) {
      * avec le seul dé-mute. */
     int edp_ret = cm1406_edp_init_and_train(w, h);
     log_kv("display_edp_ret", (uint64_t)(uint32_t)edp_ret);
+    if (edp_ret != 0) {
+        /* Un panneau fraîchement réalimenté peut exiger un cycle complet
+         * du rail (veille interne du Tcon) avant d'accepter l'entraînement. */
+        cm1406_uart_puts("display: retry avec cycle rail panneau\n");
+        gpio_out(PAD_PP3300_EDP, 0);
+        delay_ms(300);
+        gpio_out(PAD_PP3300_EDP, 1);
+        delay_ms(300);
+        edp_ret = cm1406_edp_init_and_train(w, h);
+        log_kv("display_edp_ret2", (uint64_t)(uint32_t)edp_ret);
+    }
 
     /* 5. Motif de test (bandes de couleur, indépendant de la résolution). */
     static const uint32_t colors[4] = { 0x00FFFFFFu, 0x00FF0000u, 0x0000FF00u, 0x000000FFu };
     volatile uint32_t *px = (volatile uint32_t *)(uintptr_t)fb;
-    uint64_t npix = fb_bytes / 4;
+    uint64_t npix = fb_valid ? fb_bytes / 4 : 0;
     for (uint64_t i = 0; i < npix; i++) {
         uint64_t band = (i / 64) % 4;
         uint64_t grad = (i / 256) & 0x3F;
@@ -152,9 +183,11 @@ void cm1406_display_restore(void) {
     __asm__ volatile("dsb sy" ::: "memory");
 
     /* 6. Réarmement OVL0 (adresse inchangée, 2L + EN comme au boot firmware). */
-    *reg32(OVL0_BASE, OVL_L0_ADDR) = fb;
-    *reg32(OVL0_BASE, OVL0_2L_EN) |= 1u;
-    *reg32(OVL0_BASE, OVL_EN) = 1;
+    if (fb_valid) {
+        *reg32(OVL0_BASE, OVL_L0_ADDR) = fb;
+        *reg32(OVL0_BASE, OVL0_2L_EN) |= 1u;
+        *reg32(OVL0_BASE, OVL_EN) = 1;
+    }
     log_kv("display_ovl_en_after", *reg32(OVL0_BASE, OVL_EN));
 
     /* 6b. Dé-mute vidéo TX (TU + unmute), après l'armement OVL —
@@ -166,5 +199,18 @@ void cm1406_display_restore(void) {
     gpio_out(PAD_BL_PWM, 1);
     delay_ms(10);
 
-    cm1406_uart_puts("display=RESTAURÉ (motif visible si le lien eDP a repris)\n");
+    if (fb_valid && edp_ret == 0) {
+        cm1406_uart_puts("display=RESTAURÉ (motif visible si le lien eDP a repris)\n");
+        return 0;
+    }
+
+    /* Échec : code clignotant du backlight (cf. backlight_blink_code).
+     *   2 = HPD jamais haut (rail/panneau)    3 = panneau parti en training
+     *   4 = link training KO                  5 = adresse FB invalide
+     *   6 = autre échec eDP                   */
+    int code = !fb_valid ? 5 : (edp_ret == -2 ? 2 : edp_ret == -3 ? 3 : edp_ret == -4 ? 4 : 6);
+    log_kv("display_fail_code", (uint64_t)code);
+    cm1406_uart_puts("display=ÉCHEC (voir clignotements backlight)\n");
+    backlight_blink_code(code);
+    return -code;
 }
