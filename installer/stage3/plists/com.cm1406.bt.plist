@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>com.cm1406.bt</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/cm1406/cm1406-btfw</string>
+		<string>/usr/local/cm1406/fw/BT_RAM_CODE_MT7925_1_1_hdr.bin</string>
+	</array>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><false/>
+	<key>StandardOutPath</key><string>/var/log/cm1406-btfw.log</string>
+	<key>StandardErrorPath</key><string>/var/log/cm1406-btfw.log</string>
+</dict>
+</plist>

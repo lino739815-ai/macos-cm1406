@@ -1,0 +1,4 @@
+# MT7925 (linux-firmware, redistribuable sous LICENCE.mediatek) — même puce que macos_n1x
+d6423564bc4ffbaa5c5252844942f77a6163f3b1ff22cb51d9adf829916f7b53  mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin
+089dd0252a7eb95feed55950ad0fd9e6f751a07b4cf22273de722b73fa50d49e  mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin
+7e4ed27d1e9fe21cdefda35a22da32137b2473fada350617fb603489af19346a  mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin

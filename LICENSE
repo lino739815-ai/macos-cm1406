@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 MEDIATEK MAC contributors
+Copyright (c) 2026 the macos-cm1406 contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -19,14 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----------------------------------------------------------------------------
-NOTICE
-
-This repository contains no Apple software, firmware image, kernel cache,
-key, or binary blob. macOS is licensed by Apple Inc. for use on Apple-branded
-hardware only (macOS SLA §2.J). This project is independent research into how
-the platform works. It is not affiliated with, endorsed by, or supported by
-Apple, MediaTek, Google, ASUS, the Pectin project or the Anathema project.
-
-Files under third_party/ or produced by external tools keep their own license.

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleExecutable</key><string>CM1406Metal</string>
+	<key>CFBundleIdentifier</key><string>org.cm1406.CM1406Metal</string>
+	<key>CFBundleName</key><string>CM1406Metal</string>
+	<key>CFBundlePackageType</key><string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>NSPrincipalClass</key><string>CM1406MetalPlugin</string>
+	<key>CM1406MetalStatus</key><string>BLOCKED_NO_MALI_METAL_BACKEND</string>
+</dict>
+</plist>

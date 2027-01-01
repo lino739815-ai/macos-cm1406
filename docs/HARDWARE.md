@@ -1,134 +1,190 @@
-# HARDWARE — plateforme TARKIN (ASUS Chromebook CM14 CM1406)
+# HARDWARE — ASUS Chromebook CM14 CM1406 (carte `google,tarkin`, SoC MT8189)
 
-> **Statut** : `RESEARCH`. Document de référence matérielle.
-> Règle : **chaque ligne est soit sourcée, soit marquée `INCONNU`.** Aucune déduction n'est
-> présentée comme un fait.
+> **Statut** : `DEVELOPMENT` pour l'inventaire (données [DÉMONTRÉES] par les DTS amont),
+> `RESEARCH` pour les registres internes des blocs (pas de TRM public).
+>
+> **Sources primaires** (GPL-2.0 OR MIT, © 2025 Google Inc., miroir
+> `sevki/bazel-linux` kernel@`cdc0382add`) :
+> `mt8189.dtsi`, `mt8189-skywalker.dtsi`, `mt8189-skywalker-tarkin.dts` et les
+> overlays CM1406 (`-kb-cm1406`, `-ca-kb-cm1406`, `-touchscreen`, `-kb-cm1406-backlight`).
+> Inventaire machine : `docs/HARDWARE_MATRIX.md` (généré depuis
+> `hardware/compatibility.json`). Carte des registres codée :
+> `macos/cm1406/include/cm1406_regs.h`.
 
-## 1. Identité de la machine
+## 1. Identité
 
-| Élément | Valeur | Source / statut |
+| Élément | Valeur | Source |
 |---|---|---|
-| Modèle | ASUS Chromebook CM14, `CM1406` (variante CM1406CM4A) | fiche produit / `[DÉMONTRÉ]` référence fabricant |
-| Carte (DT) | `google,tarkin` | rapport utilisateur + `[DÉMONTRÉ]` coreboot 25.09 (« Google Tarkin ») |
-| Famille de baseboard | `Skywalker` | presse spécialisée ChromeOS `[DÉMONTRÉ]` |
-| SoC | MediaTek **MT8189** = **Kompanio 540** | annonce MediaTek (oct. 2025) `[DÉMONTRÉ]` |
-| Architecture | ARM64 / AArch64, **ARMv8.2-A** | `[DÉMONTRÉ]` fiche SoC |
-| Firmware | coreboot → TF-A BL31 (EL3) → depthcharge, vboot2 | `[DÉMONTRÉ]` doc TF-A plateforme `mt8189` |
-| **Pas d'UEFI** | aucun firmware UEFI public pour Chromebook ARM | `[DÉMONTRÉ]` par absence |
+| Modèle | ASUS Chromebook CM14 `CM1406` (variante CM1406CM4A) | fiche produit |
+| Carte | `google,tarkin` (« Google Tarkin board ») | tarkin.dts `model/compatible` |
+| Baseboard | `Skywalker` (famille MT8189/Kompanio 540) | skywalker.dtsi |
+| SoC | MediaTek **MT8189** (Kompanio 540), ARMv8.2-A | mt8189.dtsi |
+| Firmware | coreboot → TF-A BL31 (EL3) → depthcharge, vboot2/FIT — **pas d'UEFI** | doc TF-A `mt8189` |
+| DRAM | base physique `0x40000000` (`memory@40000000`), taille remplie par le bootloader | mt8189.dtsi |
 
-⚠️ **Révisions** : un nom de carte ne suffit pas à identifier une révision. `board_id`, `sku_id`,
-et la version du firmware doivent être relevés sur la machine (voir §5).
+⚠️ Un nom de carte ne suffit pas : `board_id`/`sku_id` et la version du firmware
+doivent être relevés sur la machine (`tools/hardware-info/collect.sh`).
 
-## 2. Matrice de compatibilité macOS
+## 2. CPU et clusters
 
-<!-- BEGIN GENERATED: hardware-matrix -->
-| Composant | Matériel | Contrôleur | Pilote Linux | Pilote macOS | État | Confiance |
-|---|---|---|---|---|---|---|
-| **CPU** | 2x Cortex-A78 @2,6 GHz + 6x Cortex-A55 @2,0 GHz, ARMv8.2-A | cluster ARMv8.2 + PSCI (TF-A BL31) | arch/arm64 (générique) | aucun (XNU attend une plateforme Apple) | `RESEARCH` | DÉMONTRÉ |
-| **Contrôleur d'interruptions** | GICv3 MediaTek + sysirq (à confirmer sur le DT Tarkin) | arm,gic-v3 (+ mediatek,sysirq) | drivers/irqchip/irq-gic-v3.c, irq-mtk-sysirq.c | aucun ; l'arbre XNU ouvert ne fournit qu'un pilote AIC | `RESEARCH` | THÉORIQUE |
-| **GPU** | ARM Mali-G57 MC2 (~243 GFLOPS FP32) | Valhall (Mali-G57) | drivers/gpu/drm/panfrost (reverse engineering) | aucun : aucun backend Metal pour Mali n'existe publiquement | `BLOCKED` | DÉMONTRÉ |
-| **RAM** | LPDDR5X 4 ou 8 Go (déclaré par le demandeur) ; LPDDR5-6400/LPDDR4X-4266 selon la fiche SoC | contrôleur mémoire MediaTek + noyau DVFS/EMI | drivers/memory, devfreq (ChromeOS) | aucun (XNU gère la mémoire, pas le contrôleur) | `RESEARCH` | INCONNU |
-| **Stockage interne (eMMC)** | eMMC 5.1, 64/128/256 Go (mmcblk0) | MediaTek MSDC (à confirmer) | drivers/mmc/host/mtk-sd.c | aucun : macOS n'a pas de pilote eMMC/SD hôte générique | `RESEARCH` | INCONNU |
-| **Stockage amovible (USB)** | 2x USB-C + 1x USB-A (contrôleurs intégrés au SoC) | xHCI MediaTek (à confirmer) + DWC3 pour le mode dual-role | drivers/usb/host/xhci*, dwc3 | AppleUSBXHCIPCI via pont (approche Pectin), non porté | `RESEARCH` | THÉORIQUE |
-| **Wi-Fi / Bluetooth** | MediaTek MT7925 (Wi-Fi 7, Bluetooth) | MT7925 (PCIe ou SDIO selon câblage, à confirmer) | drivers/net/wireless/mediatek/mt76/mt7925 | aucun ; AnxWiFi80211 (Anathema) couvre MT7921/MT7922, pas MT7925 | `BLOCKED` | DÉMONTRÉ |
-| **Écran interne** | 14" 1920x1200 WUXGA, eDP (ou MIPI-DSI 4 voies) | MediaTek display (OVL/RDMA/DSI/eDP) | drivers/gpu/drm/mediatek (mtk_drm, mtk_dsi, mtk_dp) | aucun | `RESEARCH` | THÉORIQUE |
-| **Sortie HDMI** | HDMI 1.4b (déclaré par le demandeur) | MediaTek HDMI TX (à confirmer) | mtk_dp / mtk_hdmi (ChromeOS) | aucun | `RESEARCH` | INCONNU |
-| **Audio** | codec intégré — référence exacte à identifier (candidat non vérifié : RT5650) | I2S/audio DSP MediaTek | mt8189_rt5650 (arbre ChromeOS, non vérifié) | aucun | `NOT STARTED` | INCONNU |
-| **Clavier** | clavier interne du Chromebook | Google EC (transport SPI/eSPI à confirmer) + matrice | drivers/platform/chrome/cros_ec*, cros_ec_keyb | aucun (AnathemaEC est un EC ACPI x86, protocole différent) | `NOT STARTED` | THÉORIQUE |
-| **Pavé tactile** | pavé I2C (à confirmer) | I2C-HID (fabricant à identifier) | i2c-hid + hid-multitouch | aucun ; AnathemaI2CHID (x86/QEMU) est une inspiration | `NOT STARTED` | INCONNU |
-| **Keystore / identité** | aucun Secure Enclave | — | — | substituts logiciels (IOAESAccelerator + NVStore) comme Pectin | `RESEARCH` | THÉORIQUE |
-| **Fonctions Secure Enclave (Apple Pay, FairPlay, attestation)** | absent | — | — | impossible | `NOT POSSIBLE` | DÉMONTRÉ |
-| **Chaîne de démarrage** | coreboot + TF-A BL31 + depthcharge | vboot2 / FIT | depthcharge charge un noyau Linux en FIT | aucun : payload à écrire (stage0) ; pas d'UEFI | `RESEARCH` | DÉMONTRÉ |
-| **Énergie / thermique** | PMIC MediaTek + LVTS + DVFS | SCPSYS / LVTS | drivers/soc/mediatek, thermal, cpufreq | aucun | `NOT STARTED` | INCONNU |
+- `cpu0..cpu5` : Cortex-**A55** @ 2,0 GHz (`clock-frequency = 2000000000`, capacité 358), cluster0.
+- `cpu6..cpu7` : Cortex-**A78** (`reg 0x600/0x700`, capacité 1024), cluster1.
+  Le DTS déclare `clock-frequency = 3000000000` pour les A78 (la fiche marketing
+  annonce 2,6 GHz : le DTS fait foi pour l'enregistrement, la fréquence réelle
+  se mesure).
+- `enable-method = "psci"`, `psci { compatible = "arm,psci-1.0"; method = "smc"; }`
+  → TF-A BL31 en EL3 sert `CPU_ON/SUSPEND/SYSTEM_RESET` par SMC.
+- États d'idle PSCI : `cpu-off-l/b` + `cpu_s2idle` (suspend-to-idle système).
 
-> Table générée depuis `hardware/compatibility.json` par `scripts/gen_matrix.py`. Ne pas éditer à la main : modifier le JSON puis régénérer.
-<!-- END GENERATED: hardware-matrix -->
+## 3. Interrupts et timer
 
-## 3. Données déclarées par le demandeur, à vérifier
+- **GICv3** (`gic: interrupt-controller@c000000`, `arm,gic-v3`) :
+  distributor `0x0C000000` (0x40000), redistributor `0x0C400000` (0x200000),
+  PPI maintenance 9, partitions PPI : cluster0 = cpu0-5, cluster1 = cpu6-7.
+- **Timer** (`arm,armv8-timer`) : PPI 13 (secure), 14 (physique), 11 (virtuel), 10 (hyp).
+  La fréquence (`CNTFRQ_EL0`) n'est **pas** dans le DTS : elle est lue au boot,
+  jamais codée en dur (`CM1406Platform`).
+- Routage GPIO→SPI : `mediatek,sysirq` (interrupt-controller secondaire pinctrl).
 
-Ces valeurs viennent de la fiche du modèle fournie par l'utilisateur, **pas** d'une source primaire
-consultée. Elles sont donc `INCONNU` jusqu'à mesure.
+## 4. Stockage
 
-| Donnée déclarée | Ce que disent les sources | Écart / action |
-|---|---|---|
-| Mémoire **LPDDR5X** | la fiche SoC annonce LPDDR5-6400 / LPDDR4X-4266 | vérifier le nœud `/memory` et `dmidecode`-équivalent (`/sys/firmware/memmap`) |
-| 4 Go ou 8 Go | idem | mesurer la taille réelle |
-| eMMC 64/128/256 Go | eMMC 5.1 supporté par le SoC | `lsblk`, `mmc extcsd read` sous ChromeOS |
-| Écran 1920×1200 WUXGA | eDP 1.4b / DSI 4 voies, jusqu'à 1600p | lire le timing du panneau dans le DT |
-| **HDMI 1.4b** | MediaTek indique **4K60 externe non supporté** sur Kompanio 540 | mesurer la résolution max réellement obtenue en ChromeOS |
-| Wi-Fi 6E/7 **MT7925** | MT7925 = Wi-Fi 7 chez MediaTek | confirmer le bus (PCIe ou SDIO) via `lspci`/DT |
-| Audio « codec intégré » | candidat `mt8189_rt5650` cité par des rapports communautaires | **non vérifié** : lire `/proc/asound/cards` |
+| Contrôleur | Registre | IRQ | Bus/DTS | État Tarkin |
+|---|---|---|---|---|
+| eMMC (mmc0, MSDC) | `0x11230000`/0x10000, phy `0x11E70000` | SPI 387 | bus-width 8, HS200 200 MHz, `vmmc=mt6359_vemc_1`, `vqmmc=mt6359_vufs` | **okay** |
+| SD (mmc1) | `0x11240000` | SPI 388 | bus-width 4 | **disabled** |
+| UFS (ufshci) | `0x112B0000`/0x2300 | SPI 393 | — | **disabled** (pas de puce UFS sur ce SKU) |
+| SPI NOR (BIOS) | `0x11018000` | — | jedec,spi-nor | ⚠️ **ne jamais toucher** |
 
-## 4. Ce que documente l'arbre ChromeOS (GPL-2.0) — source registre
+## 5. USB (5 contrôleurs xHCI MediaTek)
 
-Sans TRM public, la seule documentation registre est le noyau ChromeOS. Les fichiers à citer
-(jamais à copier dans ce dépôt MIT) :
+`mediatek,mt8189-xhci` + `mediatek,mtk-xhci`, reg-names `"mac","ippc"`
+(`ippc` = mac+0x3E00), IRQ hôte SPI + wakeup GPIO :
 
-| Bloc | Fichier de référence | Usage pour ce projet |
-|---|---|---|
-| eMMC | `drivers/mmc/host/mtk-sd.c` | séquences du contrôleur MSDC |
-| Display | `drivers/gpu/drm/mediatek/*` (`mtk_drm`, `mtk_dsi`, `mtk_dp`) | OVL/RDMA, timings eDP |
-| Pinctrl | `drivers/pinctrl/mediatek/pinctrl-mt8189.c` | mux des broches (I²C, EC, DSI) |
-| Horloges | `drivers/clk/mediatek/clk-mt8189.c` | arbre d'horloges (très volumineux) |
-| IRQ | `drivers/irqchip/irq-mtk-sysirq.c` | routage des interruptions externes |
-| EC | `drivers/platform/chrome/cros_ec*` | protocole clavier/EC |
-| Pavé | `drivers/hid/i2c-hid`, `hid-multitouch` | hypothèse I²C-HID |
-| Wi-Fi | `drivers/net/wireless/mediatek/mt76/mt7925` | firmware + séquences radio |
-| Audio | `sound/soc/mediatek/mt8189*` | codec/I²S (à confirmer) |
-| DT | `arch/arm64/boot/dts/mediatek/mt8189-skywalker-tarkin.dts` | **source de vérité** du câblage |
+| Contrôleur | MAC | SPI | Rôle Tarkin |
+|---|---|---|---|
+| xhci0 SSUSB0 | `0x11200000` | 385 | u3port0 **désactivé** par Skywalker (USB2 seul ici) |
+| xhci1 SSUSB1 | `0x11210000` | 386 | `vbus=pp3300_s3` |
+| xhci2 SSUSB2 | `0x11220000` | 472 | caméra (`pp3300_ucam_x`) |
+| xhci3 SSUSB3 | `0x11260000` (taille **0x2E00**) | 473 | hub interne `usbbda,411`/`5411` |
+| xhci4 SSUSB4 | `0x11270000` | 474 | Bluetooth interne (`bt_pins`, GPIO145 BT_KILL) |
 
-## 5. Analysable **sans** la machine
+Connecteurs (via hub SSUSB3, endpoints Tarkin) : dsp1→**USB-C1 (right)**,
+dsp2→**USB-A0**, dsp3→**USB-C0 (left)**, dsp4→WWAN (absent sur CM1406).
+USB-C0/C1 sont exposés par l'EC en UCSI (`usb-c-connector`, rôles dual/source).
 
-Le DTB de Tarkin n'est pas dans le firmware : il voyage avec le noyau, donc dans l'image
-ChromeOS. On peut donc répondre à la moitié des questions depuis un PC :
+## 6. PCIe et Wi-Fi/BT MT7925
 
-```sh
-python3 tools/device-tree/extract_dtb.py <image ChromeOS> --out dtb/
-python3 tools/device-tree/dts_scan.py dtb/dtb-XXXXXXXX.dtb
-```
+- Hôte PCIe `pcie@112F0000` (`mediatek,mt8189-pcie` + `mt8192-pcie`), SPI 467,
+  fenêtre MMIO `0x30000000` + `0x04000000`, pins GPIO48 (WAKE), 49 (PERST),
+  50 (CLKREQ) — `&pcie status = "okay"` (Skywalker).
+- **MT7925** (Wi-Fi 7 sur PCIe, Bluetooth sur xHCI4) : `14c3:7925`.
+  GPIO146 `WIFI_KILL_1V8_L`, GPIO145 `BT_KILL_1V8_L`.
+- Firmwares redistribuables linux-firmware fournis : `firmware/redistributable/mediatek/mt7925/`
+  (même puce que le projet de référence N1X).
 
-Cela donne : génération du GIC, nœuds `mmc`, `usb`, `i2c`, `wifi`, panneau, `ramoops`,
-`chosen`. **Aucune interaction avec le Chromebook.**
+## 7. GPU
 
-## 5 bis. À mesurer sur la machine (lecture seule)
+**Mali-G57 Valhall JM** (`gpu@13000000`/0x4000, `arm,mali-valhall-jm` +
+`mediatek,mt8189-mali`), IRQ job/mmu/gpu = SPI 271/270/269, alimenté par
+`mt6359_vproc1`/`vsram_proc1`, domaines SCPSYS MFG2/MFG3.
+**Aucun pilote Metal pour Mali n'existe** → statut `BLOCKED` (voir `docs/GRAPHICS.md`).
 
-Script fourni : `tools/hardware-info/collect.sh` (n'écrit rien sur la machine, masque les
-identifiants). Liste minimale :
+## 8. Affichage
 
-```sh
-crossystem                      # board_id, sku_id, devsw_boot, mainfw_type, wp_status, fwid
-cat /proc/cpuinfo               # MIDR, features Linux (indice, pas preuve)
-cat /proc/device-tree/model ; ls /proc/device-tree
-cat /sys/firmware/devicetree/base/interrupt-controller*/compatible
-lsblk -o NAME,SIZE,ROTA,TRAN,MODEL
-dmesg | grep -Ei 'gic|msdc|edp|dsi|mt7925|cros_ec|thermal|pcie'
-cat /proc/asound/cards ; cat /proc/bus/input/devices
-ectool version                  # si disponible
-```
+- **Interne eDP** : `edp-tx@11B70000` (SPI 380), 4 voies, lien max 5,4 Gbps/voie
+  (HBR2), panneau `edp-panel` sur l'`aux-bus`, alimenté `pp3300_edp_x`
+  (GPIO25 `EN_PP3300_EDP_X`), HPD GPIO28. **Les timings du panneau ne sont pas
+  dans le DTS** (panneau générique) : ils se lisent par EDID sur le canal AUX.
+  La fiche annonce 1920×1200 — `[INCONNU]` tant que l'EDID n'a pas été lu.
+- **Rétroéclairage** : `pwm-backlight` sur `disp_pwm0@1100E000` (SPI 471),
+  période 500000 ns (2 kHz), niveaux 0..1023, défaut 576, enable GPIO13.
+- **HDMI externe** : `DSI0@14016000` (SPI 326, 4 voies) → bridge ITE IT61620
+  (I2C6 @0x58, IRQ GPIO128, reset GPIO127) → `hdmi-connector`.
+- **USB-C DP** : `dp-tx@11B60000` (SPI 199).
+- La fiche SoC indique **4K60 externe non supporté** sur Kompanio 540 : plafond à mesurer.
 
-Puis, par **payload** (stage0, `boot/architecture/stage0/`) :
+## 9. Audio
 
-| Registre / information | Pourquoi |
+- AFE `mt8189-afe-pcm@11050000` (SPI 392), DMA réservé `0x60000000`/0x2900000.
+- Codec **Realtek RT5650** sur `ap_i2c_aud` (I2C2) @0x1A — ⚠️ c'est le DTS
+  **Tarkin** qui l'impose (les autres Skywalker utilisent un NAudio8825).
+  Jack-detect GPIO4 (`HP_INT_ODL`, montant des deux fronts sur Tarkin),
+  `CODEC_PWR_SOC_EN` GPIO30, DMIC0 (GPIO119/120).
+- Machine son : `mediatek,mt8189-rt5650-sound`, liens `I2SOUT0_BE`/`I2SIN0_BE`.
+
+## 10. Entrées et EC — les variantes comptent
+
+Le **cros_ec** (EC principal) est sur **SPI0** (`0x11010800`, SPI 459),
+`google,cros-ec-spi`, 3 MHz, IRQ GPIO132 (`EC_AP_INT_ODL`, niveau bas).
+L'EC fingerprint est séparé, sur SPI1 (`google,cros-ec-fp`, GPIO129/134/133).
+
+- **Clavier** : piloté par l'EC (matrice MKBP). Overlay **CM1406 : 18 colonnes**,
+  rangée supérieure physique T1..T13 + touche 76 :
+  BACK, REFRESH, ZOOM, SCALE, SYSRQ, BRT−, BRT+, DICTATE/MUTE… selon variante.
+  ⚠️ Deux overlays existent : **US** (`…-kb-cm1406.dtso`, T8=DICTATE,
+  T9=ACCESSIBILITY) et **CA-FR** (`…-ca-kb-cm1406.dtso`, + `0x03,0x0E KEY_102ND`
+  pour la touche Contrôle droit). Le pilote doit détecter la variante.
+- **Pavé tactile** (I2C7 `0x11F30000`, SPI 211, IRQ GPIO125) : la base Skywalker
+  déclare `hid-over-i2c@0x15` ; le DTS Tarkin ajoute deux candidats
+  `fail-needs-probe` : PixArt @0x15 et **Elan EKTH3000 @0x2C**
+  (`elan,ekth3000`). Le pilote sonde les deux adresses.
+- **Tactile** (I2C4 `0x11D71000`, SPI 208, IRQ GPIO15, reset GPIO126) :
+  l'overlay Tarkin remplace l'ILI2901 de base par **Elan EKTH3500 @0x10** ou
+  **Parade TC3408 @0x24** selon le SKU soudé.
+- **Batterie** : SBS (`sbs-battery@0x0F`) derrière le tunnel I2C de l'EC
+  (`google,remote-bus = <4>`, retours : retry I2C 2, poll 10).
+- **TPM** : Ti50 (`google,ti50`/`cr50`) sur I2C3 @0x50, IRQ GPIO138 — sert à la
+  chaîne ChromeOS vérifiée, **pas** à macOS (documenté pour éviter la confusion
+  avec un Secure Enclave, qui n'existe pas ici).
+
+## 11. Buses I2C (mediatek,mt8188-i2c @400 kHz côté AP)
+
+| Bus | Base | SPI | Usage Tarkin |
+|---|---|---|---|
+| i2c0 | 0x11C20000 | 274 | capteurs SCP (`scp_i2c_sensor`) |
+| i2c1 | 0x11C21000 | 275 | (omis) |
+| **i2c2 `ap_i2c_aud`** | 0x11B20000 | 276 | **RT5650 @0x1A** |
+| i2c3 `ap_i2c_tpm` | 0x11D70000 | 277 | Ti50 @0x50 |
+| **i2c4 `ap_i2c_tchscr`** | 0x11D71000 | 208 | **tactile** (overlay) |
+| i2c5 `ap_i2c_sar` | 0x11D72000 | 209 | SAR SX9324 @0x28 — désactivé sur Tarkin |
+| i2c6 `ap_i2c_hdmi` | 0x11D73000 | 210 | **IT61620 @0x58** |
+| **i2c7 `ap_i2c_tchpad`** | 0x11F30000 | 211 | **pavé tactile** |
+| i2c8 | 0x11F31000 | 212 | (omis) |
+
+## 12. Divers SoC (références pour les pilotes)
+
+- Pinctrl `0x10005000` (+ banques 0x11B50000…), horloges `topckgen 0x10000000`,
+  infra-ao `0x10001000`, apmixedsys `0x1000C000`, SCPSYS `0x1C001000`,
+  watchdog `0x1C00A000`, IOMMU infra `0x10330000`/`0x1033A000`,
+  LVTS thermique `0x10315000` (SPI 218/219), DVFS hybride `cpuhvfs@100A00`.
+- PMIC MT6359 (SPMI, IRQ GPIO194), RTC `mt6359rtc`, SCP
+  (`mediatek/mt8189/scp.img`, région réservée `0x50000000`/0x2900000 côté Skywalker).
+- SMI/LARB : nombreux contrôleurs IOMMU par sous-système (affichage, codec…) —
+  granularité DMA 4 Kio du SMI vs pages 16 Kio de XNU = verrou V3
+  (`docs/FEASIBILITY.md`).
+
+## 13. Données déclarées, à vérifier sur la machine
+
+| Donnée déclarée | État |
 |---|---|
-| `CurrentEL` | décide de l'existence du shim EL2 (verrou V1) |
-| `MIDR_EL1` | identification exacte des cœurs et révision |
-| `ID_AA64ISAR0_EL1` / `ID_AA64ISAR1_EL1` | PAC, atomics, crypto, FlagM |
-| `ID_AA64PFR0_EL1` / `ID_AA64PFR1_EL1` | EL0/EL1 64 bits, SVE, MTE, RAS |
-| `ID_AA64MMFR0_EL1` | granules de page supportés (4K/16K/64K) — **critique** |
-| `/memory` du DT | carte mémoire réelle |
-| version GIC (compatible DT) | verrou V2 |
+| RAM LPDDR5X 4/8 Go | `[INCONNU]` — lire `/memory` du DTB runtime / `MemTotal` |
+| eMMC 64/128/256 Go | `[INCONNU]` — EXT_CSD |
+| Écran 1920×1200 | `[INCONNU]` — EDID du panneau (absent du DTS) |
+| HDMI 1.4b | pont IT61620 confirmé DTS ; plafond réel `[INCONNU]` |
+| MT7925 Wi-Fi 7 | `[DÉMONTRÉ]` PCIe + pins DTS |
+| Codec RT5650 | `[DÉMONTRÉ]` DTS Tarkin (`realtek,rt5650`) |
 
-## 6. Ce qui n'existe pas et n'existera pas
+## 14. Ce que le noyau ChromeOS documente (citations, jamais de copie GPL)
 
-* **Secure Enclave** : ces fonctions sont `NOT POSSIBLE` (voir matrice).
-* **TRM MediaTek public** : la documentation restera indirecte.
-* **Firmware UEFI** : aucun pour cette plateforme.
-
-## 7. Sources
-
-* Trusted Firmware-A, plateforme MT8189 — <https://tf-a.docs.trustedfirmware.org/en/lts-v2.14.9/plat/mt8189.html>
-* coreboot 25.09 (ajout `Google Tarkin`) — <https://www.phoronix.com/news/Coreboot-25.09-Released>
-* Fiche SoC MT8189 / Kompanio 540 — <https://www.notebookcheck.net/MediaTek-Kompanio-540-MT8189-Processor-Benchmarks-and-Specs.1451380.0.html>
-* Quirks GICv3 des Chromebooks MediaTek (`mediatek,gicr-save-quirk`) — fil `irqchip/gic-v3` sur lore.kernel.org
-* Exemple GICv3 MediaTek + `sysirq` — `arch/arm64/boot/dts/mediatek/mt8183.dtsi`
-* Pectin (pratique de portage ARM) — <https://github.com/Cosmo/pectin>
+| Bloc | Fichier de référence |
+|---|---|
+| eMMC MSDC | `drivers/mmc/host/mtk-sd.c` |
+| I2C | `drivers/i2c/busses/i2c-mt65xx.c` |
+| SPI | `drivers/spi/spi-mt65xx.c` |
+| PCIe gen3 | `drivers/pci/controller/pcie-mediatek-gen3.c` |
+| Affichage/eDP | `drivers/gpu/drm/mediatek/mtk_dp.c`, `mtk_dsi.c`, `mtk_drm_ddp_comp.c` |
+| HDMI bridge | `drivers/gpu/drm/bridge/ite-it61620.c` |
+| Audio | `sound/soc/codecs/rt5650.c`, `sound/soc/mediatek/mt8189*` |
+| EC | `drivers/platform/chrome/cros_ec*`, `include/linux/platform_data/cros_ec_commands.h` |
+| Wi-Fi | `drivers/net/wireless/mediatek/mt76/mt7925` |
+| GPU | `drivers/gpu/drm/panthor` (reverse engineering Valhall) |

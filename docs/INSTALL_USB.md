@@ -1,0 +1,52 @@
+# INSTALL_USB — clé de test CM1406 (3 étapes, à la manière du N1X)
+
+## Vue d'ensemble
+
+| Étape | Où | Quoi |
+|---|---|---|
+| Stage 1 (hôte) | PC Linux/macOS/Windows | `scripts/build_all.sh` → image GPT USB |
+| Stage 2 (appareil) | CM1406, shell ChromeOS dev | `installer/stage2/cm1406-install` (optionnel : reconstruction sur place) |
+| Stage 3 (macOS) | premier boot macOS | `installer/stage3/` plists + `cm1406-firstboot.sh` |
+
+## Stage 1 — construire et écrire la clé
+
+```sh
+scripts/build_all.sh
+# écrire build/cm1406-usb.img sur une clé USB externe (>= 1 Go, EFFACÉE)
+# balenaEtcher / Rufus / dd if=build/cm1406-usb.img of=/DEV/DE_LA_CLE
+```
+
+## Sur la machine (une seule fois)
+
+Mode développeur ChromeOS (⚠️ efface le disque interne : sauvegarder avant),
+puis dans le shell développeur :
+
+```sh
+sudo crossystem dev_boot_usb=1 dev_boot_signed_only=0
+crossystem dev_boot_usb dev_boot_signed_only   # doit afficher 1 puis 0
+```
+
+## Boot de sonde
+
+Clé branchée, extinction, allumage, **Ctrl+U** à l'écran « OS verification
+is OFF ». Attendu phase sonde : le journal stage0 sur UART0 (voir
+`docs/BOOT_PROCESS.md`). Sans adaptateur série, archiver l'écran et les
+flags ; le journal UART reste la référence.
+
+## Stage 2 (optionnel, reconstruction sur l'appareil)
+
+Depuis le shell ChromeOS dev, avec le dépôt sur la clé :
+
+```sh
+sh installer/stage2/cm1406-install --fit build/payload.fit --target /dev/sdX           # dry-run
+sh installer/stage2/cm1406-install --fit build/payload.fit --target /dev/sdX --execute  # confirmation INSTALLER
+```
+
+Refus explicite de `/dev/mmcblk*`, `/dev/nvme*`, `/dev/sda` : jamais d'écriture
+sur le disque interne.
+
+## Restauration des flags
+
+```sh
+sudo crossystem dev_boot_usb=0 dev_boot_signed_only=1
+```

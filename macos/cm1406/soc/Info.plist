@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleExecutable</key><string>CM1406Soc</string>
+	<key>CFBundleIdentifier</key><string>org.cm1406.soc</string>
+	<key>CFBundleName</key><string>CM1406Soc</string>
+	<key>CFBundlePackageType</key><string>KEXT</string>
+	<key>CFBundleShortVersionString</key><string>0.1.0</string>
+	<key>OSBundleLibraries</key>
+	<dict>
+		<key>com.apple.iokit.IOGraphics</key><string>1.0</string>
+	</dict>
+	<key>IOKitPersonalities</key>
+	<dict>
+		<key>CM1406Platform</key>
+		<dict>
+			<key>CFBundleIdentifier</key><string>org.cm1406.soc</string>
+			<key>IOClass</key><string>CM1406Platform</string>
+			<key>IOMatchCategory</key><string>cm1406</string>
+			<key>IOProviderClass</key><string>IOResources</string>
+		</dict>
+	</dict>
+	<key>OSKernelLibraries</key>
+	<dict/>
+</dict>
+</plist>
